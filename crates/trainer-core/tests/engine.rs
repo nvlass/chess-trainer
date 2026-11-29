@@ -1,0 +1,84 @@
+//! Integration tests against a real UCI engine. They are skipped (pass
+//! trivially, with a note) when no engine is installed.
+
+use trainer_core::analysis::{Analyzer, Verdict};
+use trainer_core::engine::{locate_engine, Engine, Limit, Score};
+use trainer_core::{notation, pgn, Board};
+
+fn analyzer(depth: u32) -> Option<Analyzer> {
+    let Some(path) = locate_engine() else {
+        eprintln!("no UCI engine found; skipping");
+        return None;
+    };
+    Some(Analyzer::new(
+        Engine::start(&path).expect("engine starts"),
+        Limit::Depth(depth),
+    ))
+}
+
+#[test]
+fn finds_mate_in_one() {
+    let Some(mut a) = analyzer(10) else { return };
+    let board: Board = "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4"
+        .parse()
+        .unwrap();
+    let res = a.analyse(&board, 3).unwrap();
+    let best = res.best().unwrap();
+    assert_eq!(best.score, Score::Mate(1));
+    assert_eq!(best.san, "4. Qxf7#");
+    assert_eq!(res.lines.len(), 3);
+}
+
+#[test]
+fn judges_a_blunder_and_the_best_move() {
+    let Some(mut a) = analyzer(12) else { return };
+    // 1. e4 e5 2. Qh5 Nc6 3. Bc4: Black must stop Qxf7#.
+    let start = Board::default();
+    let (_, board) = notation::parse_line(&start, "e4 e5 Qh5 Nc6 Bc4").unwrap();
+    let blunder = notation::parse_move(&board, "Nf6").unwrap();
+    let j = a.judge_move(&board, blunder).unwrap();
+    assert_eq!(j.verdict, Verdict::Blunder);
+    assert!(matches!(j.eval_after, Score::Mate(n) if n < 0));
+    assert!(j.continuation.contains("Qxf7#"), "{}", j.continuation);
+
+    let good = notation::parse_move(&board, "g6").unwrap();
+    let j = a.judge_move(&board, good).unwrap();
+    assert!(matches!(j.verdict, Verdict::Best | Verdict::Good), "{j:?}");
+}
+
+#[test]
+fn threats_reveal_the_mate_threat() {
+    let Some(mut a) = analyzer(10) else { return };
+    let (_, board) = notation::parse_line(&Board::default(), "e4 e5 Qh5 Nc6 Bc4").unwrap();
+    let t = a.threats(&board).unwrap().expect("not in check");
+    assert_eq!(t.passing_side, "black");
+    assert!(t.threat_line.starts_with("4. Qxf7#"), "{}", t.threat_line);
+}
+
+#[test]
+fn test_line_evaluates_where_a_plan_leads() {
+    let Some(mut a) = analyzer(10) else { return };
+    let t = a.test_line(&Board::default(), "e4 e5 Ke2").unwrap();
+    assert_eq!(t.line, "1. e4 e5 2. Ke2");
+    assert_eq!(t.side_to_move, "black");
+    assert!(t.eval_white.as_cp() < t.start_eval_white.as_cp());
+}
+
+#[test]
+fn reviews_the_opera_game() {
+    let Some(mut a) = analyzer(14) else { return };
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/opera.pgn"
+    ))
+    .unwrap();
+    let game = pgn::parse_game(&text).unwrap();
+    let review = a.review_game(&game, |_, _| {}).unwrap();
+    assert_eq!(review.len(), 33);
+    // 15...Nxd7 walks into 16.Qb8+! Nxb8 17.Rd8#. A depth-14 parent search
+    // misses the queen sacrifice; the judge must still catch it.
+    let nxd7 = &review[29].judgement;
+    assert_eq!(nxd7.played, "Nxd7");
+    assert_eq!(nxd7.verdict, Verdict::Blunder, "{nxd7:?}");
+    assert_eq!(review[32].judgement.played, "Rd8#");
+}

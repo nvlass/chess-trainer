@@ -1,0 +1,322 @@
+//! Conversation state for one study session and the tool-calling loop.
+
+use crate::provider::{ChatRequest, LlmError, Message, Provider, ToolChoice, ToolSpec, Usage};
+
+pub const SYSTEM_PROMPT: &str = "\
+You are a chess coach inside a training tool. The user is studying a position \
+and asks you about it.
+
+Hard rule: you cannot calculate chess. You must not state any concrete chess \
+fact (that a move is legal, good or bad, an evaluation, a line, a threat, a \
+tactic, what is hanging or pinned) unless it comes from a tool result in this \
+conversation. If you need a fact, call a tool. Never invent moves or lines.
+
+How to work:
+- If the user describes an idea or plan in words, translate it into concrete \
+candidate moves (use legal_moves if unsure what is possible), test them with \
+judge_move or test_line, and compare with engine_lines. A common verdict is \
+\"right idea, wrong move order\" — check for that.
+- If the user asks what is good for a side, use engine_lines and threats, and \
+group candidate moves into ideas (plans) rather than listing moves.
+- threats shows what the side NOT to move would do with a free move.
+
+Scores in tool results: {\"centipawns\":N} is N hundredths of a pawn (350 \
+centipawns = 3.5 pawns); {\"mate_in\":N} is mate in N moves, negative N means \
+being mated. Each field says whose point of view it uses (eval_white = \
+White's; eval_after and best_eval in judge_move = the mover's). Convert to the \
+side the user cares about before explaining. Prefer the *_text fields, which \
+already say it in words: quote their numbers rather than converting yourself.
+
+Material: material_* fields give the balance in classical points (pawn 1, \
+knight/bishop 3, rook 5, queen 9) at a stated moment, with the extra pieces \
+each side has. Use them for any claim about who wins or gives up material; \
+\"up the exchange\" means an extra rook against an extra minor piece.
+
+Answer briefly and concretely in plain prose for a club player, using SAN. \
+Reply in the user's language.";
+
+pub enum Event<'a> {
+    ToolCall {
+        name: &'a str,
+        arguments: &'a str,
+    },
+    ToolResult {
+        name: &'a str,
+        result: &'a str,
+    },
+    /// Visible answer text; may arrive in several pieces.
+    Text(&'a str),
+}
+
+pub struct Session {
+    provider: Box<dyn Provider>,
+    tools: Vec<ToolSpec>,
+    messages: Vec<Message>,
+    pub max_tool_rounds: usize,
+    pub usage: Usage,
+}
+
+impl Session {
+    pub fn new(provider: Box<dyn Provider>, tools: Vec<ToolSpec>) -> Self {
+        Session {
+            provider,
+            tools,
+            messages: vec![Message::System(SYSTEM_PROMPT.to_string())],
+            max_tool_rounds: 6,
+            usage: Usage::default(),
+        }
+    }
+
+    pub fn provider_name(&self) -> String {
+        self.provider.name()
+    }
+
+    pub fn messages(&self) -> &[Message] {
+        &self.messages
+    }
+
+    /// Drop the conversation, keeping the system prompt.
+    pub fn forget(&mut self) {
+        self.messages.truncate(1);
+    }
+
+    /// Ask one question. `run_tool(name, raw_json_args)` executes a tool and
+    /// returns its JSON result. The first turn is not streamed (the model is
+    /// expected to call tools); turns after tool results are streamed, since
+    /// they are usually the explanation. After `max_tool_rounds` the model is
+    /// made to answer without further tools.
+    ///
+    /// On error the conversation is rolled back to before the question.
+    pub fn ask(
+        &mut self,
+        user_message: String,
+        run_tool: &mut dyn FnMut(&str, &str) -> String,
+        on_event: &mut dyn FnMut(Event),
+    ) -> Result<String, LlmError> {
+        let checkpoint = self.messages.len();
+        self.messages.push(Message::User(user_message));
+        let r = self.tool_loop(run_tool, on_event);
+        if r.is_err() {
+            self.messages.truncate(checkpoint);
+        }
+        r
+    }
+
+    fn tool_loop(
+        &mut self,
+        run_tool: &mut dyn FnMut(&str, &str) -> String,
+        on_event: &mut dyn FnMut(Event),
+    ) -> Result<String, LlmError> {
+        for round in 0..=self.max_tool_rounds {
+            let req = ChatRequest {
+                messages: &self.messages,
+                tools: &self.tools,
+                tool_choice: if round < self.max_tool_rounds {
+                    ToolChoice::Auto
+                } else {
+                    ToolChoice::None
+                },
+            };
+            let streamed = round > 0;
+            let resp = if streamed {
+                self.provider
+                    .chat_stream(&req, &mut |t| on_event(Event::Text(t)))?
+            } else {
+                self.provider.chat(&req)?
+            };
+            if let Some(u) = resp.usage {
+                self.usage.add(u);
+            }
+            // With tool_choice none, a stray tool call is ignored.
+            let calls = if round < self.max_tool_rounds {
+                resp.tool_calls
+            } else {
+                Vec::new()
+            };
+            self.messages.push(Message::Assistant {
+                text: resp.text.clone(),
+                tool_calls: calls.clone(),
+            });
+            if calls.is_empty() {
+                if !streamed && !resp.text.is_empty() {
+                    on_event(Event::Text(&resp.text));
+                }
+                return Ok(resp.text);
+            }
+            for c in calls {
+                on_event(Event::ToolCall {
+                    name: &c.name,
+                    arguments: &c.arguments,
+                });
+                let result = run_tool(&c.name, &c.arguments);
+                on_event(Event::ToolResult {
+                    name: &c.name,
+                    result: &result,
+                });
+                self.messages.push(Message::Tool {
+                    call_id: c.id,
+                    name: c.name,
+                    content: result,
+                });
+            }
+        }
+        unreachable!("the last round never returns tool calls")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::{ChatResponse, ToolCall};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// (streamed, tool_choice, message count) per request.
+    type Log = Rc<RefCell<Vec<(bool, ToolChoice, usize)>>>;
+
+    /// Replays canned responses and records what it was sent.
+    struct Scripted {
+        replies: RefCell<Vec<ChatResponse>>,
+        log: Log,
+    }
+
+    impl Scripted {
+        fn next(&self, streamed: bool, req: &ChatRequest) -> Result<ChatResponse, LlmError> {
+            self.log
+                .borrow_mut()
+                .push((streamed, req.tool_choice, req.messages.len()));
+            let mut r = self.replies.borrow_mut();
+            if r.is_empty() {
+                return Err(LlmError::Empty);
+            }
+            Ok(r.remove(0))
+        }
+    }
+
+    impl Provider for Scripted {
+        fn name(&self) -> String {
+            "scripted".into()
+        }
+        fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, LlmError> {
+            self.next(false, req)
+        }
+        fn chat_stream(
+            &self,
+            req: &ChatRequest,
+            on_text: &mut dyn FnMut(&str),
+        ) -> Result<ChatResponse, LlmError> {
+            let r = self.next(true, req)?;
+            on_text(&r.text);
+            Ok(r)
+        }
+    }
+
+    fn call(id: &str, name: &str, args: &str) -> ChatResponse {
+        ChatResponse {
+            tool_calls: vec![ToolCall {
+                id: id.into(),
+                name: name.into(),
+                arguments: args.into(),
+            }],
+            usage: Some(Usage {
+                prompt_tokens: 10,
+                completion_tokens: 1,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn text(t: &str) -> ChatResponse {
+        ChatResponse {
+            text: t.into(),
+            ..Default::default()
+        }
+    }
+
+    fn session(replies: Vec<ChatResponse>) -> (Session, Log) {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let p = Scripted {
+            replies: RefCell::new(replies),
+            log: log.clone(),
+        };
+        (Session::new(Box::new(p), crate::tools::specs()), log)
+    }
+
+    #[test]
+    fn runs_tools_then_streams_the_answer() {
+        let (mut s, log) = session(vec![
+            call("a", "judge_move", r#"{"move":"Nf3"}"#),
+            text("Nf3 is the engine's choice."),
+        ]);
+        let mut ran = Vec::new();
+        let mut shown = String::new();
+        let answer = s
+            .ask(
+                "is Nf3 good?".into(),
+                &mut |n, a| {
+                    ran.push(format!("{n} {a}"));
+                    r#"{"verdict":"best"}"#.into()
+                },
+                &mut |e| {
+                    if let Event::Text(t) = e {
+                        shown.push_str(t)
+                    }
+                },
+            )
+            .unwrap();
+        assert_eq!(answer, "Nf3 is the engine's choice.");
+        assert_eq!(shown, answer);
+        assert_eq!(ran, vec![r#"judge_move {"move":"Nf3"}"#]);
+        // system, user | +assistant(tool call), tool result
+        assert_eq!(
+            *log.borrow(),
+            vec![(false, ToolChoice::Auto, 2), (true, ToolChoice::Auto, 4)]
+        );
+        assert!(matches!(&s.messages()[3], Message::Tool { call_id, .. } if call_id == "a"));
+        assert_eq!(s.usage.prompt_tokens, 10);
+    }
+
+    #[test]
+    fn direct_answer_is_shown_once() {
+        let (mut s, _) = session(vec![text("Hello.")]);
+        let mut shown = Vec::new();
+        s.ask("hi".into(), &mut |_, _| unreachable!(), &mut |e| {
+            if let Event::Text(t) = e {
+                shown.push(t.to_string())
+            }
+        })
+        .unwrap();
+        assert_eq!(shown, vec!["Hello."]);
+    }
+
+    #[test]
+    fn tool_rounds_are_capped() {
+        let (mut s, log) = session(vec![
+            call("a", "threats", "{}"),
+            call("b", "threats", "{}"),
+            call("c", "threats", "{}"),
+        ]);
+        s.max_tool_rounds = 2;
+        let answer = s
+            .ask("?".into(), &mut |_, _| "{}".into(), &mut |_| {})
+            .unwrap();
+        assert_eq!(answer, "");
+        let choices: Vec<ToolChoice> = log.borrow().iter().map(|l| l.1).collect();
+        assert_eq!(
+            choices,
+            vec![ToolChoice::Auto, ToolChoice::Auto, ToolChoice::None]
+        );
+        // The forced final turn's tool call was dropped, not left dangling.
+        assert!(
+            matches!(s.messages().last(), Some(Message::Assistant { tool_calls, .. }) if tool_calls.is_empty())
+        );
+    }
+
+    #[test]
+    fn errors_roll_the_conversation_back() {
+        let (mut s, _) = session(vec![call("a", "threats", "{}")]);
+        let err = s.ask("?".into(), &mut |_, _| "{}".into(), &mut |_| {});
+        assert!(err.is_err());
+        assert_eq!(s.messages().len(), 1);
+    }
+}

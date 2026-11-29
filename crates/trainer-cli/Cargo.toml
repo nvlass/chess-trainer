@@ -1,0 +1,20 @@
+[package]
+name = "chess-trainer"
+description = "Terminal front end for the chess trainer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "chess-trainer"
+path = "src/main.rs"
+
+[dependencies]
+trainer-core = { path = "../trainer-core" }
+cozy-chess.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+trainer-llm = { version = "0.1.0", path = "../trainer-llm" }

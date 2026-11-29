@@ -1,0 +1,615 @@
+use anyhow::{bail, Context, Result};
+use clap::{Parser, Subcommand};
+use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
+use trainer_core::analysis::{Analyzer, Verdict};
+use trainer_core::engine::{Engine, Limit};
+use trainer_core::{board_view, features, notation, pgn, Board};
+use trainer_llm::{Event, OpenAiCompatible, OpenAiConfig, Session};
+
+#[derive(Parser)]
+#[command(
+    name = "chess-trainer",
+    version,
+    about = "Stockfish-backed chess trainer with a bring-your-own-model LLM coach"
+)]
+struct Cli {
+    /// Path to a UCI engine (default: $CHESS_TRAINER_ENGINE, then `stockfish` on PATH).
+    #[arg(long, global = true)]
+    engine: Option<PathBuf>,
+    /// Search depth.
+    #[arg(long, global = true, default_value_t = 18)]
+    depth: u32,
+    /// Search time per position in milliseconds (overrides --depth).
+    #[arg(long, global = true)]
+    movetime: Option<u64>,
+    /// Print machine-readable JSON (the same shape the LLM tools will use).
+    #[arg(long, global = true)]
+    json: bool,
+    /// ASCII pieces instead of Unicode.
+    #[arg(long, global = true)]
+    ascii: bool,
+    #[command(flatten)]
+    llm: LlmArgs,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+/// OpenAI-compatible endpoint used by `ask` in `study`.
+#[derive(clap::Args)]
+struct LlmArgs {
+    /// Base URL of an OpenAI-compatible API (without /chat/completions).
+    #[arg(
+        long,
+        global = true,
+        env = "CHESS_TRAINER_LLM_URL",
+        default_value = "https://api.fireworks.ai/inference/v1"
+    )]
+    llm_url: String,
+    /// Model id, e.g. accounts/fireworks/models/<name>.
+    #[arg(long, global = true, env = "CHESS_TRAINER_LLM_MODEL")]
+    llm_model: Option<String>,
+    /// Max tokens per reply.
+    #[arg(long, global = true, default_value_t = 2048)]
+    llm_max_tokens: u32,
+    /// Show tool calls and results while the coach works.
+    #[arg(long, global = true)]
+    llm_verbose: bool,
+}
+
+impl LlmArgs {
+    /// The key comes from the environment only, never a flag (shell history).
+    fn api_key(&self) -> Option<String> {
+        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        get("CHESS_TRAINER_LLM_KEY").or_else(|| {
+            if self.llm_url.contains("fireworks.ai") {
+                get("FIREWORKS_KEY")
+            } else {
+                None
+            }
+        })
+    }
+
+    fn session(&self) -> Result<Session> {
+        let Some(model) = &self.llm_model else {
+            bail!("set --llm-model or CHESS_TRAINER_LLM_MODEL to use 'ask'");
+        };
+        let key = self.api_key();
+        if key.is_none() && !self.llm_url.starts_with("http://") {
+            bail!("no API key: set CHESS_TRAINER_LLM_KEY (or FIREWORKS_KEY for Fireworks)");
+        }
+        let mut cfg = OpenAiConfig::new(&self.llm_url, key, model);
+        cfg.max_tokens = self.llm_max_tokens;
+        Ok(Session::new(
+            Box::new(OpenAiCompatible::new(cfg)),
+            trainer_llm::tools::specs(),
+        ))
+    }
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Engine lines for a position.
+    Analyse {
+        #[arg(long, default_value = "startpos")]
+        fen: String,
+        #[arg(long, default_value_t = 3)]
+        multipv: usize,
+    },
+    /// Static facts: loose pieces, pins, pawn structure, king safety.
+    Features {
+        #[arg(long, default_value = "startpos")]
+        fen: String,
+    },
+    /// Judge every move of a game.
+    Review {
+        pgn: PathBuf,
+        /// Which game in the file (1-based).
+        #[arg(long, default_value_t = 1)]
+        game: usize,
+    },
+    /// Step through a game interactively and ask questions about positions.
+    Study {
+        pgn: Option<PathBuf>,
+        #[arg(long, default_value_t = 1)]
+        game: usize,
+        /// Start from a FEN instead of a game.
+        #[arg(long)]
+        fen: Option<String>,
+    },
+}
+
+fn parse_fen(s: &str) -> Result<Board> {
+    if s == "startpos" {
+        return Ok(Board::default());
+    }
+    s.parse::<Board>()
+        .map_err(|e| anyhow::anyhow!("bad FEN '{s}': {e:?}"))
+}
+
+fn analyzer(cli: &Cli) -> Result<Analyzer> {
+    let engine = match &cli.engine {
+        Some(p) => Engine::start(p),
+        None => Engine::start_default(),
+    }
+    .context("starting the engine")?;
+    let limit = match cli.movetime {
+        Some(t) => Limit::MoveTimeMs(t),
+        None => Limit::Depth(cli.depth),
+    };
+    Ok(Analyzer::new(engine, limit))
+}
+
+fn load_game(path: &PathBuf, n: usize) -> Result<pgn::Game> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut games = pgn::parse_games(&text)?;
+    if n == 0 || n > games.len() {
+        bail!("game {n} requested, file has {}", games.len());
+    }
+    Ok(games.swap_remove(n - 1))
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match &cli.cmd {
+        Cmd::Analyse { fen, multipv } => {
+            let board = parse_fen(fen)?;
+            let mut a = analyzer(&cli)?;
+            let res = a.analyse(&board, *multipv)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                print!("{}", board_view::render(&board, false, !cli.ascii));
+                println!("{} to move — {}", res.side_to_move, a.engine_name());
+                for l in &res.lines {
+                    println!(
+                        "  {:>7}  d{:<2}  {}",
+                        l.score.white_pov(board.side_to_move()).display(),
+                        l.depth,
+                        l.san
+                    );
+                }
+            }
+        }
+        Cmd::Features { fen } => {
+            let board = parse_fen(fen)?;
+            let f = features::features(&board);
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&f)?);
+            } else {
+                print!("{}", board_view::render(&board, false, !cli.ascii));
+                print_features(&f);
+            }
+        }
+        Cmd::Review { pgn, game } => {
+            let g = load_game(pgn, *game)?;
+            let mut a = analyzer(&cli)?;
+            eprintln!("{}", g.title());
+            let review = a.review_game(&g, |i, n| eprint!("\ranalysing {i}/{n}"))?;
+            eprintln!();
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&review)?);
+            } else {
+                for e in &review {
+                    let j = &e.judgement;
+                    let flag = j.verdict.symbol();
+                    let note = if matches!(j.verdict, Verdict::Best | Verdict::Good) {
+                        String::new()
+                    } else {
+                        {
+                            let cost = if matches!(j.eval_after, trainer_core::engine::Score::Mate(n) if n < 0)
+                            {
+                                "allows mate".to_string()
+                            } else {
+                                format!("-{}cp", j.loss_cp)
+                            };
+                            format!(
+                                "  ({}, {cost}; best was {} {})",
+                                j.verdict_str(),
+                                j.best,
+                                j.best_eval.white_pov_str(j.mover)
+                            )
+                        }
+                    };
+                    println!(
+                        "{:>6} {:<8} {:>7}{}",
+                        e.move_number,
+                        format!("{}{}", j.played, flag),
+                        j.eval_after.white_pov_str(j.mover),
+                        note
+                    );
+                }
+            }
+        }
+        Cmd::Study { pgn, game, fen } => {
+            let game = match (pgn, fen) {
+                (Some(p), _) => Some(load_game(p, *game)?),
+                (None, _) => None,
+            };
+            let start = match (&game, fen) {
+                (Some(g), _) => g.start.clone(),
+                (None, Some(f)) => parse_fen(f)?,
+                (None, None) => Board::default(),
+            };
+            let mut a = analyzer(&cli)?;
+            study(&mut a, game, start, !cli.ascii, &cli.llm)?;
+        }
+    }
+    Ok(())
+}
+
+trait JudgementExt {
+    fn verdict_str(&self) -> &'static str;
+}
+impl JudgementExt for trainer_core::analysis::MoveJudgement {
+    fn verdict_str(&self) -> &'static str {
+        match self.verdict {
+            Verdict::Best => "best",
+            Verdict::Good => "good",
+            Verdict::Inaccuracy => "inaccuracy",
+            Verdict::Mistake => "mistake",
+            Verdict::Blunder => "blunder",
+        }
+    }
+}
+
+trait ScoreExt {
+    fn white_pov_str(&self, mover: &str) -> String;
+}
+impl ScoreExt for trainer_core::engine::Score {
+    fn white_pov_str(&self, mover: &str) -> String {
+        let c = if mover == "white" {
+            cozy_chess::Color::White
+        } else {
+            cozy_chess::Color::Black
+        };
+        self.white_pov(c).display()
+    }
+}
+
+fn print_features(f: &features::Features) {
+    println!(
+        "{} to move{}",
+        f.side_to_move,
+        if f.in_check {
+            format!(", in check from {}", f.checkers.join(", "))
+        } else {
+            String::new()
+        }
+    );
+    println!(
+        "material: White {} / Black {} (balance {:+})",
+        f.material.white.points, f.material.black.points, f.material.balance
+    );
+    for l in &f.loose_pieces {
+        println!(
+            "loose: {} {} ({}) attacked by {} defended by [{}]",
+            l.color,
+            l.piece,
+            l.reason,
+            l.attackers.join(", "),
+            l.defenders.join(", ")
+        );
+    }
+    for p in &f.pins {
+        println!(
+            "pin: {} {} pinned by {} to {}{}",
+            p.color,
+            p.pinned,
+            p.pinned_by,
+            p.against,
+            if p.absolute { "" } else { " (relative)" }
+        );
+    }
+    let chars = |v: &Vec<char>| v.iter().collect::<String>();
+    println!(
+        "open files: [{}]  half-open for White: [{}]  for Black: [{}]",
+        chars(&f.files.open),
+        chars(&f.files.half_open_for_white),
+        chars(&f.files.half_open_for_black)
+    );
+    for (name, p) in [("White", &f.pawns_white), ("Black", &f.pawns_black)] {
+        println!(
+            "{name} pawns: passed [{}] isolated [{}] doubled files [{}]",
+            p.passed.join(" "),
+            p.isolated.join(" "),
+            chars(&p.doubled_files)
+        );
+    }
+    for (name, k) in [("White", &f.king_white), ("Black", &f.king_black)] {
+        println!(
+            "{name} king {}: pawn shield {}, attacks on king zone {}, open files near king [{}]",
+            k.square,
+            k.pawn_shield,
+            k.zone_attacks,
+            chars(&k.open_files_near_king)
+        );
+    }
+}
+
+const HELP: &str = "\
+commands:
+  n / next, p / prev, g <ply>   move through the game (ply 0 = start)
+  b / board, flip               show the board (flip orientation)
+  best [k]                      engine's top k lines (default 3)
+  judge <move>                  how good is <move> here?
+  try <moves...>                play a line from here and evaluate it
+  threats                       what does the opponent threaten if we pass?
+  features                      loose pieces, pins, pawns, king safety
+  play <move>                   play a move on the board (leaves the game line)
+  ask <question>                ask the coach in plain words (needs an LLM endpoint)
+  forget                        clear the coach's conversation
+  fen                           print the FEN
+  q / quit";
+
+fn study(
+    a: &mut Analyzer,
+    game: Option<pgn::Game>,
+    start: Board,
+    unicode: bool,
+    llm: &LlmArgs,
+) -> Result<()> {
+    let mut coach: Option<Session> = None;
+    let mut ply = 0usize;
+    let mut flip = false;
+    let mut off_line: Option<Board> = None;
+    if let Some(g) = &game {
+        println!("{}  ({} plies)", g.title(), g.plies.len());
+    }
+    println!("engine: {}   type 'help' for commands", a.engine_name());
+
+    let current = |ply: usize, off: &Option<Board>| -> Board {
+        if let Some(b) = off {
+            return b.clone();
+        }
+        match &game {
+            Some(g) => g.board_at(ply),
+            None => start.clone(),
+        }
+    };
+
+    let show = |ply: usize, off: &Option<Board>, flip: bool| {
+        let b = current(ply, off);
+        print!("{}", board_view::render(&b, flip, unicode));
+        if off.is_none() {
+            if let Some(g) = &game {
+                if ply > 0 {
+                    let p = &g.plies[ply - 1];
+                    let before: Board = p.fen_before.parse().unwrap();
+                    let n = before.fullmove_number();
+                    let dots = if before.side_to_move() == cozy_chess::Color::White {
+                        "."
+                    } else {
+                        "..."
+                    };
+                    print!("after {n}{dots} {}", p.san);
+                    if let Some(c) = &p.comment {
+                        print!("   {{{c}}}");
+                    }
+                    println!();
+                } else {
+                    println!("start position");
+                }
+            }
+        } else {
+            println!("(off the game line)");
+        }
+        println!(
+            "{} to move",
+            trainer_core::engine::color_name(b.side_to_move())
+        );
+    };
+
+    show(ply, &off_line, flip);
+    let stdin = io::stdin();
+    let mut quit = false;
+    while !quit {
+        print!("> ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        if stdin.lock().read_line(&mut line)? == 0 {
+            break;
+        }
+        let line = line.trim();
+        let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let rest = rest.trim();
+        let board = current(ply, &off_line);
+        let max = game.as_ref().map_or(0, |g| g.plies.len());
+        let res: Result<()> = (|| {
+            match cmd {
+                "" => {}
+                "help" | "h" | "?" => println!("{HELP}"),
+                "q" | "quit" | "exit" => quit = true,
+                "n" | "next" => {
+                    if off_line.is_some() {
+                        off_line = None;
+                    } else if ply < max {
+                        ply += 1;
+                    }
+                    show(ply, &off_line, flip);
+                }
+                "p" | "prev" => {
+                    off_line = None;
+                    ply = ply.saturating_sub(1);
+                    show(ply, &off_line, flip);
+                }
+                "g" | "goto" => {
+                    off_line = None;
+                    ply = rest.parse::<usize>().context("goto <ply>")?.min(max);
+                    show(ply, &off_line, flip);
+                }
+                "b" | "board" => show(ply, &off_line, flip),
+                "flip" => {
+                    flip = !flip;
+                    show(ply, &off_line, flip);
+                }
+                "fen" => println!("{board}"),
+                "best" => {
+                    let k = if rest.is_empty() {
+                        3
+                    } else {
+                        rest.parse().context("best [k]")?
+                    };
+                    let res = a.analyse(&board, k)?;
+                    for l in &res.lines {
+                        println!(
+                            "  {:>7}  d{:<2}  {}",
+                            l.score.white_pov(board.side_to_move()).display(),
+                            l.depth,
+                            l.san
+                        );
+                    }
+                }
+                "judge" => {
+                    let mv = notation::parse_move(&board, rest)?;
+                    let j = a.judge_move(&board, mv)?;
+                    println!(
+                        "{} → {} ({} cp lost) — eval after: {}",
+                        j.played,
+                        j.verdict_str(),
+                        j.loss_cp,
+                        j.eval_after.white_pov_str(j.mover)
+                    );
+                    println!("  expected continuation: {}", j.continuation);
+                    if j.loss_cp > 0 {
+                        println!(
+                            "  engine prefers {} ({}): {}",
+                            j.best,
+                            j.best_eval.white_pov_str(j.mover),
+                            j.best_line
+                        );
+                    }
+                }
+                "try" => {
+                    let t = a.test_line(&board, rest)?;
+                    println!("line: {}", t.line);
+                    println!(
+                        "  eval before: {}  (engine's line: {})",
+                        t.start_eval_white.display(),
+                        t.start_best_line
+                    );
+                    println!(
+                        "  eval after:  {}  ({} to move; engine continues {})",
+                        t.eval_white.display(),
+                        t.side_to_move,
+                        t.continuation
+                    );
+                }
+                "threats" => match a.threats(&board)? {
+                    Some(t) => println!(
+                        "if {} passes: {} (eval {} vs {} now)",
+                        t.passing_side,
+                        t.threat_line,
+                        t.eval_white_after_pass.display(),
+                        t.eval_white_now.display()
+                    ),
+                    None => println!("in check — cannot pass"),
+                },
+                "features" => print_features(&features::features(&board)),
+                "ask" => {
+                    if rest.is_empty() {
+                        bail!("ask <question>");
+                    }
+                    if coach.is_none() {
+                        let s = llm.session()?;
+                        println!("(coach: {})", s.provider_name());
+                        coach = Some(s);
+                    }
+                    let s = coach.as_mut().unwrap();
+                    let context = position_context(&game, ply, off_line.is_some(), &board);
+                    ask(s, a, &board, context, rest, llm.llm_verbose)?;
+                }
+                "forget" => {
+                    if let Some(s) = coach.as_mut() {
+                        s.forget();
+                    }
+                    println!("coach conversation cleared");
+                }
+                "play" => {
+                    let mv = notation::parse_move(&board, rest)?;
+                    let mut b = board.clone();
+                    b.play(mv);
+                    off_line = Some(b);
+                    show(ply, &off_line, flip);
+                }
+                other => println!("unknown command '{other}' — type 'help'"),
+            }
+            Ok(())
+        })();
+        if let Err(e) = res {
+            println!("error: {e}");
+        }
+    }
+    Ok(())
+}
+
+/// What the coach is told about where we are, besides the question.
+fn position_context(game: &Option<pgn::Game>, ply: usize, off_line: bool, board: &Board) -> String {
+    let mut out = String::new();
+    if let Some(g) = game {
+        out.push_str(&format!("Game: {}\n", g.title()));
+        if ply > 0 {
+            let start = &g.start;
+            let moves: Vec<_> = g.plies[..ply].iter().map(|p| p.mv).collect();
+            out.push_str(&format!(
+                "Moves so far: {}\n",
+                notation::format_line(start, &moves)
+            ));
+        }
+        if off_line {
+            out.push_str("(The user has since played other moves on the board; the position below is current.)\n");
+        }
+    }
+    out.push_str(&format!(
+        "Current position (FEN): {board}\n{} to move.\n{}",
+        trainer_core::engine::color_name(board.side_to_move()),
+        board_view::render(board, false, false)
+    ));
+    out
+}
+
+fn ask(
+    s: &mut Session,
+    a: &mut Analyzer,
+    board: &Board,
+    context: String,
+    question: &str,
+    verbose: bool,
+) -> Result<()> {
+    let msg = format!("{context}\nQuestion: {question}");
+    let mut started = false;
+    let before = s.usage;
+    s.ask(
+        msg,
+        &mut |name, args| trainer_llm::tools::run(a, board, name, args),
+        &mut |e| match e {
+            Event::ToolCall { name, arguments } => {
+                println!("  · {name} {arguments}");
+            }
+            Event::ToolResult { result, .. } => {
+                if verbose {
+                    println!("    → {result}");
+                }
+            }
+            Event::Text(t) => {
+                if !started {
+                    println!();
+                    started = true;
+                }
+                print!("{t}");
+                let _ = io::stdout().flush();
+            }
+        },
+    )?;
+    println!();
+    let u = s.usage;
+    if u.prompt_tokens > before.prompt_tokens {
+        println!(
+            "  ({} prompt + {} completion tokens)",
+            u.prompt_tokens - before.prompt_tokens,
+            u.completion_tokens - before.completion_tokens
+        );
+    }
+    Ok(())
+}

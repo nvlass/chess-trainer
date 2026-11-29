@@ -1,0 +1,126 @@
+# chess-trainer
+
+A local, bring-your-own-model chess trainer. Walk through your games, stop at
+a position, say what you were thinking — and get an answer grounded in
+Stockfish, explained in words.
+
+> **Status:** early. The engine, notation, PGN and position-feature layers work
+> and are tested; a first LLM coach (`ask` in `study`, OpenAI-compatible
+> backends) is in. Coaching modes and the web UI come next. See
+> [Roadmap](#roadmap).
+
+## Design rule
+
+**The LLM never calculates chess.** Every concrete fact — legal moves,
+evaluations, lines, what is loose or pinned — comes from code: move
+generation from [`cozy-chess`](https://crates.io/crates/cozy-chess), evaluation
+from a UCI engine (Stockfish), static facts from `trainer-core::features`. The
+LLM's job is to turn your intent ("I wanted to open the f-file") into testable
+moves, call these tools, and narrate the results.
+
+## Two coaching modes (planned)
+
+1. **Check my plan** — you state an idea; it is turned into concrete moves and
+   tested (`judge`, `try`, refutations) and compared with the engine's best.
+   Typical verdict: "the idea is right, the move order is wrong".
+2. **What's good here?** — exploration for White or Black: top lines, threats
+   for both sides, structural features, grouped into *ideas* rather than a list
+   of moves. Asking about the side not to move uses a null move ("what would
+   White do with a free tempo?").
+
+Each mode is a system prompt plus a pre-computed analysis bundle, so the model
+needs only a few tool calls — which matters for local models.
+
+## Requirements
+
+- Rust 1.85+
+- A UCI engine, normally [Stockfish](https://stockfishchess.org/download/)
+  (`brew install stockfish`, `apt install stockfish`, or the official binary).
+  Found via `--engine`, `$CHESS_TRAINER_ENGINE`, `stockfish` on `PATH`, or
+  common install locations.
+
+## Usage
+
+```sh
+cargo build --release
+B=target/release/chess-trainer
+
+# Engine lines for a position
+$B analyse --fen "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4"
+
+# Static facts (add --json for the shape the LLM tools will consume)
+$B features --fen "r2qkb1r/ppp2ppp/2np1n2/1B2p1B1/4P3/2N2N2/PPPP1PPP/R2QK2R b KQkq - 0 1"
+
+# Judge every move of a game
+$B review examples/opera.pgn
+
+# Step through a game interactively
+$B study examples/opera.pgn
+```
+
+In `study`: `n`/`p`/`g <ply>` to move, `best [k]`, `judge <move>`,
+`try <moves...>`, `threats`, `features`, `play <move>`, `flip`, `help`, and
+`ask <question>` / `forget` for the LLM coach.
+
+### The coach (`ask`)
+
+Any OpenAI-compatible endpoint works (Fireworks, OpenRouter, llama.cpp
+`llama-server`). The model calls the engine and feature tools; it is told never
+to state a chess fact that did not come from a tool.
+
+```sh
+export CHESS_TRAINER_LLM_URL=https://api.fireworks.ai/inference/v1   # default
+export CHESS_TRAINER_LLM_MODEL=accounts/fireworks/models/<model>
+export CHESS_TRAINER_LLM_KEY=...        # or FIREWORKS_KEY for Fireworks
+$B study examples/opera.pgn
+> g 24
+> ask I want to give up a rook on d7 to open the d-file. Does that work?
+```
+
+For a local `llama-server`, use `--llm-url http://localhost:8080/v1` (no key
+needed for `http://`). `--llm-verbose` shows tool results.
+
+Global options: `--depth N` (default 18), `--movetime MS`, `--json`, `--ascii`.
+
+## Layout
+
+```
+crates/
+  trainer-core/     library
+    notation.rs     SAN/UCI parsing and formatting (lenient: !?, 0-0, e.p.)
+    pgn.rs          PGN reader: tags, main line, comments, NAGs (variations skipped for now)
+    engine.rs       synchronous UCI client, MultiPV, score handling
+    features.rs     loose pieces, pins (absolute/relative), files, pawn structure, king safety
+    analysis.rs     judge a move, test a line, threats (null move), review a game; cached
+    board_view.rs   text board for terminals and prompts
+  trainer-cli/      `chess-trainer` binary
+examples/opera.pgn  Morphy – Duke Karl / Count Isouard, Paris 1858
+```
+
+Engine tests (`crates/trainer-core/tests/engine.rs`) run against a real engine
+and skip themselves when none is installed.
+
+## Roadmap
+
+- [ ] LLM layer: tool schemas over `analysis`/`features`, tool-calling loop
+- [ ] Providers: Anthropic; OpenAI-compatible (Fireworks, OpenRouter,
+      llama.cpp `llama-server`, …). Notes for Fireworks: usage arrives in the
+      last stream chunk; set `context_length_exceeded_behavior: "error"`;
+      accumulate streamed tool calls by `index` *and* `id`; strip reasoning
+      (`reasoning_content` / `<think>`). Tool-calling turns non-streaming,
+      only the final explanation streamed.
+- [ ] Modes: "check my plan" and "what's good here", with pre-computed bundles
+- [ ] Maia (via lc0) for human-likely moves at a given rating
+- [ ] Local web UI: `axum` server + single static page with
+      [cm-chessboard](https://github.com/shaack/cm-chessboard) (MIT), embedded
+      in the binary. Piece set: choose one with a permissive licence.
+- [ ] PGN side variations, PGN export of annotated games
+- [ ] Release binaries per OS from CI
+- [ ] A small benchmark: positions + "I was thinking…" notes, run per backend
+
+## Licensing
+
+MIT. Dependencies are permissively licensed. Stockfish (GPLv3) is **not**
+bundled or linked: it runs as a separate process and is spoken to over the UCI
+protocol. The popular GPL chess libraries (python-chess, shakmaty,
+chessground) are deliberately avoided.

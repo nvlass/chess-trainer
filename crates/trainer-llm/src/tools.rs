@@ -1,0 +1,334 @@
+//! Tool schemas over `trainer-core` and their dispatch. Every chess fact the
+//! model sees comes from here.
+
+use crate::provider::ToolSpec;
+use cozy_chess::{Board, Square};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use trainer_core::analysis::Analyzer;
+use trainer_core::engine::{color_name, Score};
+use trainer_core::{features, notation};
+
+const AFTER_MOVES: &str = "Optional. Moves (SAN, space-separated) to play from the current \
+position first; the tool then examines the resulting position. Omit to use the current position.";
+
+pub fn specs() -> Vec<ToolSpec> {
+    let after = json!({"type": "string", "description": AFTER_MOVES});
+    vec![
+        ToolSpec {
+            name: "engine_lines",
+            description: "Engine's best lines (principal variations) for a position. \
+                eval_white is from White's point of view; eval_text says the same in words. \
+                material_after_line is the material once the whole line is played.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "count": {"type": "integer", "minimum": 1, "maximum": 5,
+                              "description": "How many lines (default 3)."},
+                    "after_moves": after,
+                },
+            }),
+        },
+        ToolSpec {
+            name: "judge_move",
+            description: "How good is one move for the side to move, compared with the engine's \
+                best? eval_after and best_eval are from the mover's point of view. \
+                continuation is the engine's reply line after the move (the refutation if it \
+                is a mistake).",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "move": {"type": "string", "description": "The move in SAN, e.g. Nf3 or O-O."},
+                    "after_moves": after,
+                },
+                "required": ["move"],
+            }),
+        },
+        ToolSpec {
+            name: "test_line",
+            description: "Play a sequence of moves (both sides, alternating, starting with the \
+                side to move) from the current position and evaluate where it ends. \
+                Use this to test a plan. Evals are from White's point of view.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "moves": {"type": "string", "description": "SAN, space-separated, e.g. \"Nf3 Nc6 d4\"."},
+                },
+                "required": ["moves"],
+            }),
+        },
+        ToolSpec {
+            name: "threats",
+            description: "What would the opponent do if the side to move passed (null move)? \
+                Shows the opponent's threat, or equivalently what the side NOT to move would \
+                play with a free tempo. Evals are from White's point of view.",
+            parameters: json!({
+                "type": "object",
+                "properties": {"after_moves": after},
+            }),
+        },
+        ToolSpec {
+            name: "position_features",
+            description: "Static facts, no evaluation: material, loose (undefended or \
+                insufficiently defended) pieces, pins, open/half-open files, pawn structure \
+                (passed, isolated, doubled), king safety.",
+            parameters: json!({
+                "type": "object",
+                "properties": {"after_moves": after},
+            }),
+        },
+        ToolSpec {
+            name: "legal_moves",
+            description: "Legal moves in SAN, optionally only those of the piece on one square. \
+                Use this to turn an idea (\"bring the knight to the kingside\") into concrete \
+                moves before testing them.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "from_square": {"type": "string", "description": "Optional, e.g. \"g1\"."},
+                    "after_moves": after,
+                },
+            }),
+        },
+    ]
+}
+
+#[derive(Deserialize)]
+struct AfterArgs {
+    #[serde(default)]
+    after_moves: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LinesArgs {
+    #[serde(default)]
+    count: Option<usize>,
+    #[serde(default)]
+    after_moves: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct JudgeArgs {
+    #[serde(rename = "move")]
+    mv: String,
+    #[serde(default)]
+    after_moves: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LineArgs {
+    moves: String,
+}
+
+#[derive(Deserialize)]
+struct LegalArgs {
+    #[serde(default)]
+    from_square: Option<String>,
+    #[serde(default)]
+    after_moves: Option<String>,
+}
+
+#[derive(Serialize)]
+struct EngineLine {
+    rank: usize,
+    eval_white: Score,
+    eval_text: String,
+    material_after_line: features::MaterialBalance,
+    depth: u32,
+    line: String,
+}
+
+#[derive(Serialize)]
+struct EngineLines {
+    fen: String,
+    side_to_move: &'static str,
+    lines: Vec<EngineLine>,
+}
+
+fn args<T: DeserializeOwned>(raw: &str) -> Result<T, String> {
+    let raw = if raw.trim().is_empty() { "{}" } else { raw };
+    serde_json::from_str(raw).map_err(|e| format!("bad arguments: {e}"))
+}
+
+/// Small models sometimes send placeholders instead of omitting a field.
+fn given(s: &Option<String>) -> Option<&str> {
+    let s = s.as_deref()?.trim();
+    match s.to_ascii_lowercase().as_str() {
+        "" | "none" | "null" | "-" => None,
+        _ => Some(s),
+    }
+}
+
+fn reach(board: &Board, after: &Option<String>) -> Result<Board, String> {
+    match given(after) {
+        None => Ok(board.clone()),
+        Some(line) => notation::parse_line(board, line)
+            .map(|(_, end)| end)
+            .map_err(|e| format!("after_moves: {e}")),
+    }
+}
+
+fn to_value<T: Serialize>(v: &T) -> Result<Value, String> {
+    serde_json::to_value(v).map_err(|e| e.to_string())
+}
+
+/// Tools that need no engine.
+fn run_static(board: &Board, name: &str, raw: &str) -> Option<Result<Value, String>> {
+    let r = match name {
+        "position_features" => args::<AfterArgs>(raw)
+            .and_then(|a| reach(board, &a.after_moves))
+            .and_then(|b| to_value(&features::features(&b))),
+        "legal_moves" => args::<LegalArgs>(raw).and_then(|a| {
+            let b = reach(board, &a.after_moves)?;
+            let from = match given(&a.from_square) {
+                None => None,
+                Some(s) => Some(
+                    s.to_ascii_lowercase()
+                        .parse::<Square>()
+                        .map_err(|_| format!("bad square '{s}'"))?,
+                ),
+            };
+            let mut moves: Vec<String> = notation::legal_moves(&b)
+                .into_iter()
+                .filter(|m| from.is_none_or(|f| m.from == f))
+                .map(|m| notation::san(&b, m))
+                .collect();
+            moves.sort();
+            Ok(json!({
+                "fen": b.to_string(),
+                "side_to_move": color_name(b.side_to_move()),
+                "moves": moves,
+            }))
+        }),
+        _ => return None,
+    };
+    Some(r)
+}
+
+/// Run tool `name` with the model's raw JSON `arguments` against `board`.
+/// Always returns JSON text; failures become `{"error": …}` so the model can
+/// correct itself.
+pub fn run(analyzer: &mut Analyzer, board: &Board, name: &str, raw: &str) -> String {
+    let result = run_static(board, name, raw).unwrap_or_else(|| match name {
+        "engine_lines" => args::<LinesArgs>(raw).and_then(|a| {
+            let b = reach(board, &a.after_moves)?;
+            let k = a.count.unwrap_or(3).clamp(1, 5);
+            if notation::legal_moves(&b).is_empty() {
+                return Err("no legal moves: the game is over in this position".into());
+            }
+            let res = analyzer.analyse(&b, k).map_err(|e| e.to_string())?;
+            to_value(&EngineLines {
+                fen: res.fen,
+                side_to_move: res.side_to_move,
+                lines: res
+                    .lines
+                    .into_iter()
+                    .map(|l| EngineLine {
+                        rank: l.rank,
+                        eval_white: l.score.white_pov(b.side_to_move()),
+                        eval_text: l.score.white_pov(b.side_to_move()).describe_white(),
+                        material_after_line: features::material_after(&b, &l.moves),
+                        depth: l.depth,
+                        line: l.san,
+                    })
+                    .collect(),
+            })
+        }),
+        "judge_move" => args::<JudgeArgs>(raw).and_then(|a| {
+            let b = reach(board, &a.after_moves)?;
+            let mv = notation::parse_move(&b, &a.mv).map_err(|e| e.to_string())?;
+            to_value(&analyzer.judge_move(&b, mv).map_err(|e| e.to_string())?)
+        }),
+        "test_line" => args::<LineArgs>(raw).and_then(|a| {
+            to_value(
+                &analyzer
+                    .test_line(board, &a.moves)
+                    .map_err(|e| e.to_string())?,
+            )
+        }),
+        "threats" => args::<AfterArgs>(raw).and_then(|a| {
+            let b = reach(board, &a.after_moves)?;
+            match analyzer.threats(&b).map_err(|e| e.to_string())? {
+                Some(t) => to_value(&t),
+                None => Ok(json!({
+                    "in_check": true,
+                    "note": "the side to move is in check, so passing is impossible",
+                })),
+            }
+        }),
+        other => Err(format!("unknown tool '{other}'")),
+    });
+    match result {
+        Ok(v) => v.to_string(),
+        Err(e) => json!({ "error": e }).to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_s(fen: &str, name: &str, raw: &str) -> Value {
+        let b: Board = fen.parse().unwrap();
+        let r = run_static(&b, name, raw).expect("static tool");
+        match r {
+            Ok(v) => v,
+            Err(e) => json!({ "error": e }),
+        }
+    }
+
+    const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+    #[test]
+    fn legal_moves_from_square() {
+        let v = run_s(START, "legal_moves", r#"{"from_square":"G1"}"#);
+        assert_eq!(v["moves"], json!(["Nf3", "Nh3"]));
+        assert_eq!(v["side_to_move"], "white");
+    }
+
+    #[test]
+    fn after_moves_reaches_the_derived_position() {
+        let v = run_s(
+            START,
+            "legal_moves",
+            r#"{"after_moves":"e4 e5 Nf3 Nc6 Bc4 Nf6","from_square":"e1"}"#,
+        );
+        assert_eq!(v["moves"], json!(["Ke2", "Kf1", "O-O"]));
+    }
+
+    #[test]
+    fn bad_input_becomes_an_error_for_the_model() {
+        let v = run_s(START, "legal_moves", r#"{"after_moves":"e5"}"#);
+        assert!(v["error"].as_str().unwrap().starts_with("after_moves:"));
+        let v = run_s(START, "position_features", "not json");
+        assert!(v["error"].as_str().unwrap().starts_with("bad arguments"));
+        let v = run_s(
+            START,
+            "legal_moves",
+            r#"{"after_moves":"None","from_square":"null"}"#,
+        );
+        assert_eq!(v["moves"].as_array().unwrap().len(), 20);
+        // Empty argument strings are treated as {}.
+        let v = run_s(START, "position_features", "");
+        assert_eq!(v["side_to_move"], "white");
+    }
+
+    #[test]
+    fn features_see_the_hanging_piece() {
+        // Black knight on e5 attacked by the f3 knight, defended by nothing.
+        let fen = "rnbqkb1r/pppp1ppp/8/4n3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 1";
+        let v = run_s(fen, "position_features", "{}");
+        let loose = v["loose_pieces"].as_array().unwrap();
+        assert!(loose
+            .iter()
+            .any(|l| l["color"] == "black" && l["piece"].as_str().unwrap().contains("e5")));
+    }
+
+    #[test]
+    fn every_spec_has_an_object_schema() {
+        for s in specs() {
+            assert_eq!(s.parameters["type"], "object", "{}", s.name);
+        }
+    }
+}

@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Install Stockfish (for engine integration tests)
+        run: sudo apt-get update && sudo apt-get install -y stockfish
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests
+        env:
+          CHESS_TRAINER_ENGINE: /usr/games/stockfish
+        run: cargo test --release
