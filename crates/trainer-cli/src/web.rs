@@ -34,6 +34,9 @@ struct App {
     /// Provider and model for the next question; switching keeps the
     /// conversation. Lock order: `coach` before `ep`.
     ep: Mutex<Endpoint>,
+    /// Number of the latest engine-panel request; a queued request that is
+    /// no longer the latest is skipped instead of searched.
+    analyse_gen: std::sync::atomic::AtomicU64,
     /// Estimated spend since the server started (USD), and whether some
     /// exchange had no known price.
     spent: Mutex<(f64, bool)>,
@@ -103,6 +106,7 @@ pub fn serve(analyzer: Analyzer, llm: LlmArgs, port: u16) -> Result<()> {
         analyzer: Mutex::new(analyzer),
         coach: Mutex::new(None),
         ep: Mutex::new(llm.active().clone()),
+        analyse_gen: std::sync::atomic::AtomicU64::new(0),
         llm,
         engine_name,
         spent: Mutex::new((0.0, false)),
@@ -460,8 +464,15 @@ async fn analyse(State(app): State<Shared>, Json(r): Json<FenReq>) -> Response {
         Ok(b) => b,
         Err(e) => return bad(e),
     };
+    use std::sync::atomic::Ordering;
+    let mine = app.analyse_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let res = tokio::task::spawn_blocking(move || {
         let mut a = app.analyzer.lock().unwrap_or_else(|p| p.into_inner());
+        // Stepping fast through a game queues requests behind the engine;
+        // only the newest is worth a search.
+        if app.analyse_gen.load(Ordering::SeqCst) != mine {
+            return Ok(json!({"skipped": true}));
+        }
         let lines = trainer_llm::tools::engine_lines(&mut a, &board, r.lines.unwrap_or(3))?;
         // First moves in UCI, for arrows on the board.
         let firsts: Vec<String> = a

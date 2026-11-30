@@ -371,8 +371,12 @@ async function refresh(animate = true) {
       : legal.status === "draw" ? "draw" : `${legal.side_to_move} to move`
     $("status").textContent = st
   } catch (e) { $("status").textContent = e.message }
-  if ($("autoEngine").checked) analyse(seq)
-  else { $("lines").innerHTML = ""; $("evalText").textContent = "" }
+  // Debounced: stepping quickly through a game only analyses where you stop.
+  clearTimeout(S.analyseTimer)
+  if ($("autoEngine").checked) {
+    $("evalText").textContent = "thinking…"
+    S.analyseTimer = setTimeout(() => analyse(seq), 250)
+  } else { $("lines").innerHTML = ""; $("evalText").textContent = "" }
 }
 
 async function analyse(seq = S.seq) {
@@ -381,6 +385,9 @@ async function analyse(seq = S.seq) {
   try {
     const r = await api("/api/analyse", {fen, lines: 3})
     if (seq !== S.seq) return
+    // Skipped by the server because a newer position was asked for (e.g. from
+    // another tab); still current here, so ask again.
+    if (r.skipped) return analyse(seq)
     $("evalText").textContent = r.lines.length ? r.lines[0].eval_text : ""
     $("lines").innerHTML = ""
     for (const l of r.lines) {
