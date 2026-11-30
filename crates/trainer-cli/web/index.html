@@ -237,6 +237,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
         <button id="btnPlan" title="Check your plan against the engine">Check my plan</button>
         <button id="btnExploreW">What's good for White?</button>
         <button id="btnExploreB">What's good for Black?</button>
+        <button id="btnExplain" hidden title="The engine works out what went wrong with this move (material, mate, an ignored threat…); the coach explains it">Explain</button>
       </div>
       <div id="log"></div>
     </div>
@@ -563,7 +564,7 @@ function renderMoves() {
     }
   }
   addLine(box, S.root, true)
-  renderGraph()
+  renderGraph(); updateExplain()
   if (!box.childNodes.length) box.innerHTML = '<span class="hint">No moves yet.</span>'
   box.querySelector(".cur")?.scrollIntoView({block: "nearest"})
 }
@@ -599,6 +600,19 @@ $("evalGraph").onclick = e => {
   const i = Math.max(0, Math.min(main.length - 1, Math.floor((e.clientX - r.left) / r.width * main.length)))
   S.cur = main[i]; refresh()
 }
+
+// "Explain ??" on a move the review (or the PGN's annotator) marked ?! ? ??.
+const mistakeMark = n => n && n.parent ? [4, 2, 6].find(g => n.nags.includes(g)) : undefined
+function moveName(n) {
+  const {n: no, white} = moveNo(n.parent.fen_after)
+  return `${no}${white ? "." : "…"} ${n.san}${NAG[mistakeMark(n)] || ""}`
+}
+function updateExplain() {
+  const g = mistakeMark(S.cur), b = $("btnExplain")
+  b.hidden = !g
+  if (g) b.textContent = `Explain ${moveName(S.cur)}`
+}
+$("btnExplain").onclick = () => coach("mistake")
 
 // --- review ------------------------------------------------------------------
 const REVIEW_TEXT = /(Inaccuracy|Mistake|Blunder)\. \S+ was best\.\s*/g
@@ -976,13 +990,14 @@ function alertMsg(text) {
 }
 function setBusy(b) {
   S.busy = b
-  for (const id of ["btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnForget", "modelSel"]) $(id).disabled = b
+  for (const id of ["btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnExplain", "btnForget", "modelSel"]) $(id).disabled = b
 }
 
 async function coach(mode, side) {
   const text = $("question").value.trim()
   if ((mode === "ask" || mode === "plan") && !text) { $("question").focus(); return }
-  const label = {ask: "Ask", plan: "Check my plan", explore: `What's good for ${side === "white" ? "White" : "Black"}?`}[mode]
+  const label = {ask: "Ask", plan: "Check my plan", explore: `What's good for ${side === "white" ? "White" : "Black"}?`,
+                 mistake: mode === "mistake" ? `Explain ${moveName(S.cur)}` : ""}[mode]
   const u = document.createElement("div"); u.className = "msg user"
   const ml = document.createElement("div"); ml.className = "mode"; ml.textContent = `${label} · ${moveLabel()}`
   u.append(ml); if (text) u.append(document.createTextNode(text))
@@ -1015,7 +1030,8 @@ async function coach(mode, side) {
           (data.truncated ? " · cut off at the token limit: restart with a larger --llm-max-tokens (or CHESS_TRAINER_LLM_MAX_TOKENS)" : "")
         showSpent(data.spent_usd, data.spent_incomplete)
         if (!data.empty && answer.trim()) {
-          at.notes.push({model: data.model, mode: mode === "explore" ? `explore ${side}` : mode, question: text, answer})
+          at.notes.push({model: data.model, mode: mode === "explore" ? `explore ${side}` : mode,
+                         question: mode === "mistake" ? [label, text].filter(Boolean).join(": ") : text, answer})
           renderMoves(); markDirty()
         }
         if (data.empty) {

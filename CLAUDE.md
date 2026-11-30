@@ -299,7 +299,12 @@ stream only the final explanation.
       worse_despite_material; the threat *after* the move (null move after
       the reply) would name it — add when (2) shows it is needed. Still to
       do: bench cases per kind.
-    - (2) "Explain this mistake" on a marked move: a coach mode whose
+    - (2) Done: `modes::mistake_bundle` / `mistake_message` (facts +
+      features before/after), coach `mode: "mistake"` explains the last
+      move of the path; page button "Explain 15… Nxd7??" on ?! ? ?? moves,
+      answer saved as a note. Live check (glm-5p3-flash, Opera 15…Nxd7??
+      and 9…b5?): grounded, no tool calls, ~$0.001 each. Not yet in
+      `study` or `bench`. Original spec — "Explain this mistake" on a marked move: a coach mode whose
       bundle is the judgement + label (+ features before/after); the
       answer becomes a note on that move. Default marks: ? and ?? (?! is
       often too small to explain honestly).

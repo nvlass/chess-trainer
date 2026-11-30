@@ -125,3 +125,122 @@ pub fn message(
     }
     m
 }
+
+/// "Explain this mistake": the classifier's facts about one move, with the
+/// static features before and after it.
+#[derive(Serialize)]
+pub struct MistakeBundle {
+    pub fen_before: String,
+    pub mistake: trainer_core::mistakes::MistakeAnalysis,
+    pub features_before: Features,
+    pub features_after: Features,
+}
+
+pub fn mistake_bundle(
+    analyzer: &mut Analyzer,
+    before: &Board,
+    mv: cozy_chess::Move,
+) -> Result<MistakeBundle, String> {
+    let (_, mistake) = analyzer
+        .classify_mistake(before, mv)
+        .map_err(|e| e.to_string())?;
+    let mut after = before.clone();
+    after.play(mv);
+    Ok(MistakeBundle {
+        fen_before: before.to_string(),
+        mistake,
+        features_before: features::features(before),
+        features_after: features::features(&after),
+    })
+}
+
+pub fn mistake_instructions(b: &MistakeBundle) -> String {
+    let m = &b.mistake;
+    let (played, mover) = (&m.played, side_of(m.mover));
+    format!(
+        "Mode: EXPLAIN THIS MOVE: {played} by {mover}, judged a {verdict} by the engine.\n\
+         The analysis below was computed by the engine and code. `kinds` says what went wrong and \
+         `facts` says it in sentences: explain those facts, in this order:\n\
+         1. One sentence: what kind of mistake it was (from kinds/facts), naming {played}.\n\
+         2. What goes wrong after it: walk through played_line using played_line_in_words.\n\
+         3. What was better ({best}) and why, from best_line / best_line_in_words.\n\
+         4. If kinds has ignores_threat: say what the threat was and that it existed before the \
+         move. If creates_problem: say what the move itself changed (features_before vs \
+         features_after: loose pieces, pins, attacked squares).\n\
+         For positional or worse_despite_material: do not claim material is won or lost beyond \
+         what the facts say; say what the lines show and point to the features that differ.\n\
+         Never state a move, capture, threat or evaluation that is not in this analysis or a tool \
+         result. Refer to the sides as White and Black. Be brief: at most about 200 words.",
+        verdict = format!("{:?}", m.verdict).to_lowercase(),
+        best = m.best,
+    )
+}
+
+fn side_of(name: &str) -> &'static str {
+    if name.eq_ignore_ascii_case("white") {
+        "White"
+    } else {
+        "Black"
+    }
+}
+
+/// The user turn for "explain this move".
+pub fn mistake_message(context: &str, b: &MistakeBundle, user_text: &str) -> String {
+    let json = serde_json::to_string(b).unwrap_or_default();
+    let mut m = format!(
+        "{context}\n{}\n\nPre-computed analysis (from the engine and code, trust it):\n{json}\n",
+        mistake_instructions(b)
+    );
+    if !user_text.is_empty() {
+        m.push_str(&format!("\nUser: {user_text}\n"));
+    }
+    m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trainer_core::analysis::Verdict;
+    use trainer_core::mistakes::{classify, MistakeInput};
+    use trainer_core::notation;
+
+    #[test]
+    fn mistake_message_carries_the_facts_and_names_the_move() {
+        // 2...Qg5?? 3.Nxg5: the queen is lost.
+        let before: Board = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"
+            .parse()
+            .unwrap();
+        let mv = notation::parse_san(&before, "Qg5").unwrap();
+        let mut after = before.clone();
+        after.play(mv);
+        let reply = notation::parse_line(&after, "Nxg5").unwrap().0;
+        let best = notation::parse_line(&before, "Nc6 Bb5").unwrap().0;
+        let mistake = classify(&MistakeInput {
+            board: &before,
+            played: mv,
+            reply_line: &reply,
+            best_line: &best,
+            eval_after: Score::Cp(-900),
+            best_eval: Score::Cp(-30),
+            verdict: Verdict::Blunder,
+            threat: None,
+        });
+        let b = MistakeBundle {
+            fen_before: before.to_string(),
+            mistake,
+            features_before: features::features(&before),
+            features_after: features::features(&after),
+        };
+        let m = mistake_message("Game: test", &b, "why?");
+        assert!(
+            m.contains("EXPLAIN THIS MOVE: 2... Qg5 by Black, judged a blunder"),
+            "{m}"
+        );
+        assert!(
+            m.contains("\"kinds\":[\"loses_material\",\"hangs_moved_piece\"]"),
+            "{m}"
+        );
+        assert!(m.contains("The queen that moved to g5 is taken"), "{m}");
+        assert!(m.trim_end().ends_with("User: why?"));
+    }
+}

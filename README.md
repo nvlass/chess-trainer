@@ -157,6 +157,14 @@ the review runs in the background, can be cancelled, and running it again
 replaces its own marks instead of adding more. Everything is saved with the
 game.
 
+**Explain** appears in the coach panel on a move marked `?!` `?` or `??`.
+The engine and code first work out what kind of mistake it was — allows or
+misses a mate, loses material (and whether the moved piece is the one
+taken), misses a win of material, ignores a threat that was already there,
+or a positional / longer-term difference — with the lines that show it;
+the coach then explains those facts and the better move. The answer is
+saved on the move (💬).
+
 **Library.** *Save* keeps the game in your library — a folder of PGN files
 in your user data folder (macOS: `~/Library/Application
 Support/chess-trainer/library/`; sub-folders are folders in the library,

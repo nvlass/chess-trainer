@@ -1158,8 +1158,21 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
             Err(e) => return bad(e),
         }
     }
+    // "Explain this move": the last move of the path, from the position before it.
+    let mistake = if r.mode == "mistake" {
+        let Some(&mv) = moves.last() else {
+            return bad("explain needs a move: step to the move first");
+        };
+        let mut before = start.clone();
+        for &m in &moves[..moves.len() - 1] {
+            before.play(m);
+        }
+        Some((before, mv))
+    } else {
+        None
+    };
     let mode = match r.mode.as_str() {
-        "ask" => None,
+        "ask" | "mistake" => None,
         "plan" => Some(Mode::CheckPlan),
         "explore" => Some(Mode::Explore(match r.side.as_deref() {
             Some("white") => cozy_chess::Color::White,
@@ -1168,13 +1181,13 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
         })),
         m => return bad(format!("unknown mode '{m}'")),
     };
-    if mode.is_none() && r.text.trim().is_empty() {
+    if mode.is_none() && mistake.is_none() && r.text.trim().is_empty() {
         return bad("ask needs a question");
     }
     let ctx = context(&r, &start, &moves, &board);
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::task::spawn_blocking(move || {
-        if let Err(e) = run_coach(&app, &tx, &board, &ctx, mode, &r.text) {
+        if let Err(e) = run_coach(&app, &tx, &board, &ctx, mode, mistake, &r.text) {
             send(&tx, "error", json!({ "message": e }));
         }
     });
@@ -1190,6 +1203,7 @@ fn run_coach(
     board: &Board,
     ctx: &str,
     mode: Option<Mode>,
+    mistake: Option<(Board, cozy_chess::Move)>,
     text: &str,
 ) -> Result<(), String> {
     let mut coach = lock(&app.coach);
@@ -1213,9 +1227,14 @@ fn run_coach(
         return Err(NO_ENGINE.into());
     }
     let engine = || app.engine();
-    let msg = match mode {
-        None => format!("{ctx}\nQuestion: {text}"),
-        Some(m) => {
+    let msg = match (mode, &mistake) {
+        (_, Some((before, mv))) => {
+            send(tx, "status", json!({"message": "classifying the move…"}));
+            let b = modes::mistake_bundle(&mut engine(), before, *mv)?;
+            modes::mistake_message(ctx, &b, text)
+        }
+        (None, None) => format!("{ctx}\nQuestion: {text}"),
+        (Some(m), None) => {
             send(tx, "status", json!({"message": "analysing the position…"}));
             let b = modes::bundle(&mut engine(), board, m)?;
             modes::message(ctx, m, board, &b, text)
@@ -1224,7 +1243,11 @@ fn run_coach(
     let before = s.usage;
     let mut rec = crate::coach_log::Recorder::new(
         "serve",
-        &crate::coach_log::mode_label(mode),
+        &if mistake.is_some() {
+            "mistake".to_string()
+        } else {
+            crate::coach_log::mode_label(mode)
+        },
         board.to_string(),
         text,
         &msg,
