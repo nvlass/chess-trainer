@@ -208,7 +208,7 @@ pub fn format_line(board: &Board, moves: &[Move]) -> String {
 /// Plies spelled out by [`line_in_words`]; later moves matter less and cost tokens.
 pub const WORDS_PLIES: usize = 8;
 
-fn piece_name(p: Piece) -> &'static str {
+pub fn piece_name(p: Piece) -> &'static str {
     match p {
         Piece::Pawn => "pawn",
         Piece::Knight => "knight",
@@ -219,7 +219,7 @@ fn piece_name(p: Piece) -> &'static str {
     }
 }
 
-fn side_name(c: Color) -> &'static str {
+pub fn side_name(c: Color) -> &'static str {
     match c {
         Color::White => "White",
         Color::Black => "Black",

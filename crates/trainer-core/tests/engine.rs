@@ -82,3 +82,45 @@ fn reviews_the_opera_game() {
     assert_eq!(nxd7.verdict, Verdict::Blunder, "{nxd7:?}");
     assert_eq!(review[32].judgement.played, "Rd8#");
 }
+
+#[test]
+fn classifies_a_blunder_that_allows_a_threatened_mate() {
+    use trainer_core::mistakes::MistakeKind;
+    let Some(mut a) = analyzer(14) else { return };
+    // 1.e4 e5 2.Qh5 Nc6 3.Bc4: 3...Nf6?? 4.Qxf7#, threatened already.
+    let b: Board = "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"
+        .parse()
+        .unwrap();
+    let mv = notation::parse_san(&b, "Nf6").unwrap();
+    let (j, m) = a.classify_mistake(&b, mv).unwrap();
+    assert_eq!(j.verdict, Verdict::Blunder);
+    assert_eq!(
+        m.kinds,
+        vec![MistakeKind::AllowsMate, MistakeKind::IgnoresThreat]
+    );
+    assert!(
+        m.facts
+            .iter()
+            .any(|f| f.contains("White mates in 1: 4. Qxf7#")),
+        "{:?}",
+        m.facts
+    );
+
+    // 2...Qg5?? hangs the queen to 3.Nxg5, which was not threatened before.
+    let b: Board = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"
+        .parse()
+        .unwrap();
+    let mv = notation::parse_san(&b, "Qg5").unwrap();
+    let (_, m) = a.classify_mistake(&b, mv).unwrap();
+    assert!(
+        m.kinds
+            .starts_with(&[MistakeKind::LosesMaterial, MistakeKind::HangsMovedPiece]),
+        "{:?}",
+        m.kinds
+    );
+    assert!(
+        m.kinds.contains(&MistakeKind::CreatesProblem),
+        "{:?}",
+        m.kinds
+    );
+}

@@ -10,6 +10,7 @@ pub mod analysis;
 pub mod board_view;
 pub mod engine;
 pub mod features;
+pub mod mistakes;
 pub mod notation;
 pub mod pgn;
 pub mod plan;

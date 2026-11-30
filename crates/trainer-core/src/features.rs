@@ -140,7 +140,7 @@ pub struct Features {
     pub king_black: KingSafety,
 }
 
-fn side_material(board: &Board, c: Color) -> SideMaterial {
+pub fn side_material(board: &Board, c: Color) -> SideMaterial {
     let n = |p| board.colored_pieces(c, p).len();
     let (pawns, knights, bishops, rooks, queens) = (
         n(Piece::Pawn),

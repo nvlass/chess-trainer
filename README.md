@@ -80,8 +80,9 @@ $B analyse --fen "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq 
 # Static facts (add --json for the shape the LLM tools will consume)
 $B features --fen "r2qkb1r/ppp2ppp/2np1n2/1B2p1B1/4P3/2N2N2/PPPP1PPP/R2QK2R b KQkq - 0 1"
 
-# Judge every move of a game
+# Judge every move of a game (--explain: what kind of mistake each ? and ?? was)
 $B review examples/opera.pgn
+$B review --explain examples/opera.pgn
 
 # Step through a game interactively
 $B study examples/opera.pgn

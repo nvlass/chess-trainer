@@ -249,6 +249,10 @@ enum Cmd {
         /// Which game in the file (1-based).
         #[arg(long, default_value_t = 1)]
         game: usize,
+        /// Also say what kind of mistake each ? and ?? was (the facts the
+        /// coach would explain).
+        #[arg(long)]
+        explain: bool,
     },
     /// Step through a game interactively and ask questions about positions.
     Study {
@@ -403,7 +407,7 @@ fn main() -> Result<()> {
                 print_features(&f);
             }
         }
-        Cmd::Review { pgn, game } => {
+        Cmd::Review { pgn, game, explain } => {
             let g = load_game(pgn, *game)?;
             let mut a = analyzer(&cli)?;
             eprintln!("{}", g.title());
@@ -440,6 +444,23 @@ fn main() -> Result<()> {
                         j.eval_after.white_pov_str(j.mover),
                         note
                     );
+                }
+            }
+            if *explain {
+                let mut board = g.start.clone();
+                for (e, ply) in review.iter().zip(&g.plies) {
+                    if matches!(e.judgement.verdict, Verdict::Mistake | Verdict::Blunder) {
+                        let (_, m) = a.classify_mistake(&board, ply.mv)?;
+                        if cli.json {
+                            println!("{}", serde_json::to_string_pretty(&m)?);
+                        } else {
+                            println!("\n{} {:?}", m.played, m.kinds);
+                            for f in &m.facts {
+                                println!("  - {f}");
+                            }
+                        }
+                    }
+                    board.play(ply.mv);
                 }
             }
         }

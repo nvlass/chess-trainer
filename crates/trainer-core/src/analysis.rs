@@ -79,6 +79,8 @@ pub struct MoveJudgement {
     pub best_line_in_words: Vec<String>,
     #[serde(skip)]
     pub best_line_moves: Vec<Move>,
+    #[serde(skip)]
+    pub continuation_moves: Vec<Move>,
     /// `eval_after` / `best_eval` in words, naming the side.
     pub eval_after_text: String,
     pub best_eval_text: String,
@@ -285,6 +287,7 @@ impl Analyzer {
             continuation_in_words: notation::line_in_words(&after, &cont_moves),
             best_line_in_words: notation::line_in_words(board, &best_line.moves),
             best_line_moves: best_line.moves.clone(),
+            continuation_moves: cont_moves.clone(),
             eval_after_text: eval_after.white_pov(mover).describe_white(),
             best_eval_text: best_score.white_pov(mover).describe_white(),
             material_now: material_balance(board),
@@ -426,6 +429,34 @@ impl Analyzer {
             material_now: material_balance(board),
             material_after_threat_line: material_after(&passed, &moves),
         }))
+    }
+
+    /// Judge a move and say what kind of mistake it was (see `mistakes`).
+    pub fn classify_mistake(
+        &mut self,
+        board: &Board,
+        mv: Move,
+    ) -> Result<(MoveJudgement, crate::mistakes::MistakeAnalysis), AnalysisError> {
+        let j = self.judge_move(board, mv)?;
+        // The opponent's threat if the mover had passed, scored for the mover.
+        let threat = match board.null_move() {
+            Some(passed) if !notation::legal_moves(&passed).is_empty() => {
+                let (s, _, moves) = self.position_score(&passed)?;
+                Some((moves, s.negate()))
+            }
+            _ => None,
+        };
+        let a = crate::mistakes::classify(&crate::mistakes::MistakeInput {
+            board,
+            played: mv,
+            reply_line: &j.continuation_moves,
+            best_line: &j.best_line_moves,
+            eval_after: j.eval_after,
+            best_eval: j.best_eval,
+            verdict: j.verdict,
+            threat: threat.as_ref().map(|(m, s)| (m.as_slice(), *s)),
+        });
+        Ok((j, a))
     }
 
     /// Judge every move of the main line. `progress` is called per ply.

@@ -76,6 +76,15 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     `MoveKey` (piece + target square, or castling), so `Rd1` == `Rhd1`;
     verdicts engine_agrees / right_idea_wrong_order / playable_alternative /
     engine_disagrees.
+  - `mistakes.rs` `classify` (pure; `Analyzer::classify_mistake` feeds it
+    from `judge_move` + a null-move search): kinds allows_mate,
+    misses_mate, loses_material (+ hangs_moved_piece), misses_material_win,
+    ignores_threat / creates_problem, positional, worse_despite_material;
+    `facts` are plain sentences naming sides and moves. Material counts
+    only where a line has settled (`settled_len`: trailing captures that
+    can be retaken are dropped; max 10 plies) and nets out equal trades
+    ("Black gives a bishop and 2 pawns for a knight"). Shown by `review
+    --explain`.
 - `crates/trainer-llm` — LLM layer (sync, `ureq`).
   - `provider.rs` neutral `Message`/`ToolCall` types and the `Provider` trait.
   - `openai.rs` OpenAI-compatible backend (Fireworks, OpenRouter,
@@ -283,12 +292,13 @@ stream only the final explanation.
 10. **Explaining mistakes and plans** (target: v0.1.0, the first
     non-rc release). Same rule as everywhere: every chess fact comes from
     a tool, the model only narrates.
-    - (1) `classify_mistake` in trainer-core, from a `MoveJudgement` plus
-      the null-move threat before the move: loses material (which piece,
-      by which line), misses a material win, allows / misses mate, ignores
-      an existing threat, or "positional: no material change within the
-      line". Each label carries the moves that show it, in words. Tests
-      with concrete FENs; bench cases per label.
+    - (1) Done: `mistakes.rs` (see Layout), `review --explain`. Seen on
+      the Opera game, Légal's mate and the Blackburne–Shilling trap. Known
+      limit: when the decisive thing is an attack beyond 10 plies (5.Nxf7
+      in Blackburne–Shilling) the facts can only say
+      worse_despite_material; the threat *after* the move (null move after
+      the reply) would name it — add when (2) shows it is needed. Still to
+      do: bench cases per kind.
     - (2) "Explain this mistake" on a marked move: a coach mode whose
       bundle is the judgement + label (+ features before/after); the
       answer becomes a note on that move. Default marks: ? and ?? (?! is
