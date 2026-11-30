@@ -4,3 +4,4 @@
 *.local.toml
 .DS_Store
 *~
+logs/

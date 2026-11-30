@@ -78,6 +78,10 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     modes share one conversation.
   - `bench.rs` benchmark cases and literal answer checks.
 - `crates/trainer-cli` — `chess-trainer` binary (clap).
+  - `coach_log.rs` `--llm-log FILE` / `$CHESS_TRAINER_LLM_LOG`: one JSON
+    line per coach exchange (study and serve): message sent incl. bundle,
+    tool calls with results, answer, tokens. Ask the user for this file when
+    reviewing a reported answer. Groundwork for saved analyses (step 7).
   - `web.rs` + `web/index.html`: `serve` — axum on 127.0.0.1, sync engine and
     coach behind `spawn_blocking` (engine locked per tool call, so the engine
     panel works while the model writes); coach streams SSE events

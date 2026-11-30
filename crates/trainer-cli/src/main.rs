@@ -1,3 +1,4 @@
+mod coach_log;
 mod web;
 
 use anyhow::{bail, Context, Result};
@@ -61,6 +62,10 @@ struct LlmArgs {
         default_value_t = 4096
     )]
     llm_max_tokens: u32,
+    /// Append every coach exchange (question, analysis sent, tool calls with
+    /// results, answer, tokens) to this file as one JSON line.
+    #[arg(long, global = true, env = "CHESS_TRAINER_LLM_LOG")]
+    llm_log: Option<PathBuf>,
     /// Show tool calls and results while the coach works.
     #[arg(long, global = true)]
     llm_verbose: bool,
@@ -602,7 +607,14 @@ fn study(
                             modes::message(&context, m, &board, &b, text)
                         }
                     };
-                    ask(s, a, &board, msg, llm.llm_verbose)?;
+                    let rec = coach_log::Recorder::new(
+                        "study",
+                        &coach_log::mode_label(mode),
+                        board.to_string(),
+                        text,
+                        &msg,
+                    );
+                    ask(s, a, &board, msg, llm, rec)?;
                 }
                 "forget" => {
                     if let Some(s) = coach.as_mut() {
@@ -803,31 +815,48 @@ fn bench_problems(c: &trainer_llm::bench::Checks, error: Option<&str>) -> String
     }
 }
 
-fn ask(s: &mut Session, a: &mut Analyzer, board: &Board, msg: String, verbose: bool) -> Result<()> {
+fn ask(
+    s: &mut Session,
+    a: &mut Analyzer,
+    board: &Board,
+    msg: String,
+    llm: &LlmArgs,
+    mut rec: coach_log::Recorder,
+) -> Result<()> {
+    let verbose = llm.llm_verbose;
     let mut started = false;
     let before = s.usage;
-    s.ask(
+    let result = s.ask(
         msg,
         &mut |name, args| trainer_llm::tools::run(a, board, name, args),
-        &mut |e| match e {
-            Event::ToolCall { name, arguments } => {
-                println!("  · {name} {arguments}");
-            }
-            Event::ToolResult { result, .. } => {
-                if verbose {
-                    println!("    → {result}");
+        &mut |e| {
+            rec.event(&e);
+            match e {
+                Event::ToolCall { name, arguments } => {
+                    println!("  · {name} {arguments}");
                 }
-            }
-            Event::Text(t) => {
-                if !started {
-                    println!();
-                    started = true;
+                Event::ToolResult { result, .. } => {
+                    if verbose {
+                        println!("    → {result}");
+                    }
                 }
-                print!("{t}");
-                let _ = io::stdout().flush();
+                Event::Text(t) => {
+                    if !started {
+                        println!();
+                        started = true;
+                    }
+                    print!("{t}");
+                    let _ = io::stdout().flush();
+                }
             }
         },
-    )?;
+    );
+    if let Some(path) = &llm.llm_log {
+        if let Err(e) = rec.finish(path, s, before, &result) {
+            eprintln!("(could not write the coach log: {e:#})");
+        }
+    }
+    result?;
     println!();
     if s.last_finish_reason.as_deref() == Some("length") {
         println!("  (answer cut off at the token limit; raise --llm-max-tokens)");

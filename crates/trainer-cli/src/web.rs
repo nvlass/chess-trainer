@@ -375,22 +375,37 @@ fn run_coach(
         }
     };
     let before = s.usage;
-    s.ask(
+    let mut rec = crate::coach_log::Recorder::new(
+        "serve",
+        &crate::coach_log::mode_label(mode),
+        board.to_string(),
+        text,
+        &msg,
+    );
+    let result = s.ask(
         msg,
         &mut |name, args| trainer_llm::tools::run(&mut engine(), board, name, args),
-        &mut |e| match e {
-            Event::ToolCall { name, arguments } => send(
-                tx,
-                "tool_call",
-                json!({"name": name, "arguments": arguments}),
-            ),
-            Event::ToolResult { name, result } => {
-                send(tx, "tool_result", json!({"name": name, "result": result}))
+        &mut |e| {
+            rec.event(&e);
+            match e {
+                Event::ToolCall { name, arguments } => send(
+                    tx,
+                    "tool_call",
+                    json!({"name": name, "arguments": arguments}),
+                ),
+                Event::ToolResult { name, result } => {
+                    send(tx, "tool_result", json!({"name": name, "result": result}))
+                }
+                Event::Text(t) => send(tx, "text", json!({ "text": t })),
             }
-            Event::Text(t) => send(tx, "text", json!({ "text": t })),
         },
-    )
-    .map_err(|e| e.to_string())?;
+    );
+    if let Some(path) = &app.llm.llm_log {
+        if let Err(e) = rec.finish(path, s, before, &result) {
+            eprintln!("could not write the coach log: {e:#}");
+        }
+    }
+    result.map_err(|e| e.to_string())?;
     let u = s.usage;
     send(
         tx,
