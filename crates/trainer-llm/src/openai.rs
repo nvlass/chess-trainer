@@ -197,6 +197,12 @@ fn parse_usage(v: &Value) -> Option<Usage> {
     Some(Usage {
         prompt_tokens: u["prompt_tokens"].as_u64().unwrap_or(0),
         completion_tokens: u["completion_tokens"].as_u64().unwrap_or(0),
+        cached_prompt_tokens: u["prompt_tokens_details"]["cached_tokens"]
+            .as_u64()
+            .unwrap_or(0),
+        reasoning_tokens: u["completion_tokens_details"]["reasoning_tokens"]
+            .as_u64()
+            .unwrap_or(0),
     })
 }
 
@@ -499,7 +505,8 @@ mod tests {
             r.usage,
             Some(Usage {
                 prompt_tokens: 100,
-                completion_tokens: 20
+                completion_tokens: 20,
+                ..Usage::default()
             })
         );
     }
@@ -516,7 +523,7 @@ mod tests {
             r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"e4\"}"}}]}}]}"#,
             // Parallel call reusing index 0 with a new id.
             r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c2","function":{"name":"threats","arguments":"{}"}}]}}]}"#,
-            r#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":7,"completion_tokens":3}}"#,
+            r#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":5},"completion_tokens_details":{"reasoning_tokens":2}}}"#,
             "data: [DONE]",
             r#"data: {"never":"read"}"#,
         ];
@@ -546,7 +553,9 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(r.usage.unwrap().completion_tokens, 3);
+        let u = r.usage.unwrap();
+        assert_eq!(u.completion_tokens, 3);
+        assert_eq!((u.cached_prompt_tokens, u.reasoning_tokens), (5, 2));
     }
 
     #[test]

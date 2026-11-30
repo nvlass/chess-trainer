@@ -10,6 +10,7 @@ use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use trainer_core::engine::color_name;
 use trainer_llm::modes::Mode;
+use trainer_llm::provider::{Prices, Usage};
 use trainer_llm::{Event, LlmError, Session};
 
 #[derive(Serialize)]
@@ -39,7 +40,28 @@ struct Exchange {
     finish_reason: Option<String>,
     prompt_tokens: u64,
     completion_tokens: u64,
+    cached_prompt_tokens: u64,
+    reasoning_tokens: u64,
+    /// Estimated from the model's preset prices; None when unknown.
+    cost_usd: Option<f64>,
     seconds: f64,
+}
+
+/// "12767 prompt (9000 cached) + 2302 completion (1800 reasoning) tokens · $0.0042"
+pub fn usage_text(u: Usage, prices: Option<Prices>) -> String {
+    let mut t = format!("{} prompt", u.prompt_tokens);
+    if u.cached_prompt_tokens > 0 {
+        t.push_str(&format!(" ({} cached)", u.cached_prompt_tokens));
+    }
+    t.push_str(&format!(" + {} completion", u.completion_tokens));
+    if u.reasoning_tokens > 0 {
+        t.push_str(&format!(" ({} reasoning)", u.reasoning_tokens));
+    }
+    t.push_str(" tokens");
+    if let Some(p) = prices {
+        t.push_str(&format!(" · ${:.4}", p.cost(u)));
+    }
+    t
 }
 
 pub fn mode_label(mode: Option<Mode>) -> String {
@@ -76,6 +98,9 @@ impl Recorder {
                 finish_reason: None,
                 prompt_tokens: 0,
                 completion_tokens: 0,
+                cached_prompt_tokens: 0,
+                reasoning_tokens: 0,
+                cost_usd: None,
                 seconds: 0.0,
             },
             started: Instant::now(),
@@ -110,7 +135,8 @@ impl Recorder {
         mut self,
         path: &Path,
         s: &Session,
-        before: trainer_llm::provider::Usage,
+        before: Usage,
+        prices: Option<Prices>,
         result: &Result<String, LlmError>,
     ) -> Result<()> {
         let ex = &mut self.ex;
@@ -120,8 +146,12 @@ impl Recorder {
             Err(e) => ex.error = Some(e.to_string()),
         }
         ex.finish_reason = s.last_finish_reason.clone();
-        ex.prompt_tokens = s.usage.prompt_tokens - before.prompt_tokens;
-        ex.completion_tokens = s.usage.completion_tokens - before.completion_tokens;
+        let u = s.usage.since(before);
+        ex.prompt_tokens = u.prompt_tokens;
+        ex.completion_tokens = u.completion_tokens;
+        ex.cached_prompt_tokens = u.cached_prompt_tokens;
+        ex.reasoning_tokens = u.reasoning_tokens;
+        ex.cost_usd = prices.map(|p| p.cost(u));
         ex.seconds = self.started.elapsed().as_secs_f64();
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -176,10 +206,11 @@ mod tests {
             name: "test_line",
             result: r#"{"warning":null}"#,
         });
-        r.finish(&path, &s, s.usage, &Ok("Play fxe5.".into()))
+        r.finish(&path, &s, s.usage, None, &Ok("Play fxe5.".into()))
             .unwrap();
         let r = Recorder::new("serve", "explore black", fen.into(), "", "…");
-        r.finish(&path, &s, s.usage, &Err(LlmError::Empty)).unwrap();
+        r.finish(&path, &s, s.usage, None, &Err(LlmError::Empty))
+            .unwrap();
 
         let lines: Vec<serde_json::Value> = std::fs::read_to_string(&path)
             .unwrap()

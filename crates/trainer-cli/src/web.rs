@@ -30,6 +30,11 @@ struct App {
     coach: Mutex<Option<Session>>,
     llm: LlmArgs,
     engine_name: String,
+    /// Model for the next question; switching keeps the conversation.
+    model: Mutex<String>,
+    /// Estimated spend since the server started (USD), and whether some
+    /// exchange had no known price.
+    spent: Mutex<(f64, bool)>,
 }
 
 type Shared = Arc<App>;
@@ -95,8 +100,10 @@ pub fn serve(analyzer: Analyzer, llm: LlmArgs, port: u16) -> Result<()> {
     let app = Arc::new(App {
         analyzer: Mutex::new(analyzer),
         coach: Mutex::new(None),
+        model: Mutex::new(llm.model().unwrap_or_default()),
         llm,
         engine_name,
+        spent: Mutex::new((0.0, false)),
     });
     let router = Router::new()
         .route("/", get(|| async { serve_asset("index.html") }))
@@ -106,6 +113,8 @@ pub fn serve(analyzer: Analyzer, llm: LlmArgs, port: u16) -> Result<()> {
         .route("/api/analyse", post(analyse))
         .route("/api/coach", post(coach))
         .route("/api/forget", post(forget))
+        .route("/api/models", get(models))
+        .route("/api/model", post(set_model))
         .route(
             "/{*path}",
             get(|Path(p): Path<String>| async move { serve_asset(&p) }),
@@ -136,13 +145,56 @@ async fn host_check(State(port): State<u16>, req: Request, next: Next) -> Respon
     }
 }
 
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 async fn info(State(app): State<Shared>) -> Json<Value> {
+    let (spent, unpriced) = *lock(&app.spent);
     Json(json!({
         "engine": app.engine_name,
-        "model": app.llm.llm_model,
+        "model": *lock(&app.model),
         "url": app.llm.llm_url,
         "assets": CM,
+        "spent_usd": spent,
+        "spent_incomplete": unpriced,
     }))
+}
+
+/// Presets with prices, the current model, and the per-question limits.
+async fn models(State(app): State<Shared>) -> Json<Value> {
+    let current = lock(&app.model).clone();
+    Json(json!({
+        "current": current,
+        "current_prices": app.llm.prices_for(&current),
+        "presets": trainer_llm::models::presets(),
+        "max_tool_rounds": app.llm.llm_max_tool_rounds,
+        "max_tool_calls": app.llm.llm_max_tool_calls,
+    }))
+}
+
+#[derive(Deserialize)]
+struct ModelReq {
+    model: String,
+}
+
+async fn set_model(State(app): State<Shared>, Json(r): Json<ModelReq>) -> Response {
+    let model = r.model.trim().to_string();
+    if model.is_empty() {
+        return bad("empty model id");
+    }
+    tokio::task::spawn_blocking(move || {
+        // Waits for a running answer to finish, then swaps the provider.
+        if let Some(s) = lock(&app.coach).as_mut() {
+            s.set_provider(app.llm.provider_for(&model).map_err(|e| e.to_string())?);
+        }
+        *lock(&app.model) = model.clone();
+        Ok::<_, String>(json!({"model": model, "prices": app.llm.prices_for(&model)}))
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r)
+    .map_or_else(bad, |v| Json(v).into_response())
 }
 
 #[derive(Deserialize)]
@@ -358,9 +410,13 @@ fn run_coach(
     mode: Option<Mode>,
     text: &str,
 ) -> Result<(), String> {
-    let mut coach = app.coach.lock().unwrap_or_else(|p| p.into_inner());
+    let mut coach = lock(&app.coach);
+    let model = lock(&app.model).clone();
+    if model.is_empty() {
+        return Err("choose a model first".into());
+    }
     if coach.is_none() {
-        *coach = Some(app.llm.session().map_err(|e| e.to_string())?);
+        *coach = Some(app.llm.session_for(&model).map_err(|e| e.to_string())?);
     }
     let s = coach.as_mut().expect("just set");
     // The engine is locked per use, not for the whole answer, so the engine
@@ -400,21 +456,36 @@ fn run_coach(
             }
         },
     );
+    let prices = app.llm.prices_for(&model);
+    let u = s.usage.since(before);
+    let cost = prices.map(|p| p.cost(u));
+    let (spent, unpriced) = {
+        let mut sp = lock(&app.spent);
+        match cost {
+            Some(c) => sp.0 += c,
+            None => sp.1 = true,
+        }
+        *sp
+    };
     if let Some(path) = &app.llm.llm_log {
-        if let Err(e) = rec.finish(path, s, before, &result) {
+        if let Err(e) = rec.finish(path, s, before, prices, &result) {
             eprintln!("could not write the coach log: {e:#}");
         }
     }
     result.map_err(|e| e.to_string())?;
-    let u = s.usage;
     send(
         tx,
         "done",
         json!({
-            "prompt_tokens": u.prompt_tokens - before.prompt_tokens,
-            "completion_tokens": u.completion_tokens - before.completion_tokens,
+            "prompt_tokens": u.prompt_tokens,
+            "completion_tokens": u.completion_tokens,
+            "cached_prompt_tokens": u.cached_prompt_tokens,
+            "reasoning_tokens": u.reasoning_tokens,
+            "cost_usd": cost,
+            "spent_usd": spent,
+            "spent_incomplete": unpriced,
             "truncated": s.last_finish_reason.as_deref() == Some("length"),
-            "model": s.provider_name(),
+            "model": model,
         }),
     );
     Ok(())

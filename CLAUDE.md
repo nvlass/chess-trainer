@@ -141,8 +141,9 @@ stream only the final explanation.
    - "what's good here for White/Black": group candidates into *ideas*; for the
      side not to move, use the null-move view ("free tempo").
 4. Maia via lc0 (human-likely moves at a rating) — optional engine.
-5. **Local web UI** — first version done (`chess-trainer serve`). Open:
-   PGN variations, saving analyses (7).
+5. **Local web UI** — first version done (`chess-trainer serve`; promotion
+   picker; `--llm-log`). Open: PGN variations, model selector (8), saved
+   analyses (7).
 6. **Benchmark** — first version done: `chess-trainer bench` runs
    `bench/cases.json` (FEN, mode, user words, `expect`/`forbid`) in fresh
    sessions; `trainer-llm/src/bench.rs` checks answers literally, incl.
@@ -155,6 +156,53 @@ stream only the final explanation.
    position, analysis bundle, tool calls and answer; review / revisit them,
    and re-run a saved question with a different model or engine depth to
    compare. Bundles must stay `Serialize` (and become `Deserialize`) for this.
+8. **Model selector and coach cost control** (next, before 7). Rule: never
+   cut an analysis halfway. Limits only ever end the *tool* phase; the answer
+   itself always gets its full `max_tokens`. Agreed: record and show costs;
+   no budgets that lower quality without the user choosing them.
+   Done: presets in `trainer-llm/models.json` (`models.rs`, `chess-trainer
+   models`; first = default model for Fireworks); UI model selector (switch
+   keeps the conversation, `Session::set_provider`); cached and reasoning
+   tokens parsed from `usage.*_details`; `Prices::cost` bills cached input at
+   its own price; cost per answer + session total in the UI, in `study`, in
+   `--llm-log` and in `bench` (preset prices by default); configurable
+   `--llm-max-tool-rounds` (6) and `--llm-max-tool-calls` (30); identical
+   repeated tool calls get "same as call N" instead of a re-run.
+   Still open (measure first):
+   - Where the tokens go: every tool round resends the whole conversation
+     (20 calls in ~6 rounds ≈ 52k prompt tokens), and in `serve` the
+     conversation keeps every earlier bundle and tool result. Fixes, in
+     order: give `ask` a light bundle (engine lines + threats) so it needs
+     fewer calls; compact tool JSON (drop repeated FENs, depth, long tails);
+     drop old bundles/tool results from history once answered (keep the
+     question and answer text).
+   - Later, opt-in only: a per-question token budget (per model preset). When
+     the tool phase passes it, the next round gets `tool_choice: none` plus
+     "answer now with what you have" — same mechanism as `max_tool_rounds`
+     (already in `session.rs`). The answer is never truncated by the budget.
+   - Benchmark reports tool calls, tokens and cost per case; check the
+     limits on it before changing defaults.
+9. **Packaging** — "download, run, minimal setup" (after 7):
+   - Release binaries via cargo-dist (MIT/Apache) in GitHub Actions: macOS
+     arm64/x86_64, Linux, Windows; GitHub Releases + shell/PowerShell
+     installers, optionally a Homebrew tap (later Scoop/winget). Built-in
+     updater check against GitHub Releases.
+   - `chess-trainer` with no arguments = `serve` + open the browser.
+   - Stockfish (GPL, stays a separate process): if none is found, the UI
+     offers a one-click download of the official build for the OS from its
+     GitHub releases, checksum-verified, stored in the app data dir. Package
+     managers (`brew install stockfish`, apt) keep working via the lookup.
+     Shipping Stockfish inside our archive is possible (aggregation) but
+     brings GPL source obligations per release — avoid.
+   - First-run settings page instead of environment variables: provider
+     (Fireworks, OpenRouter, Anthropic, local Ollama/llama-server — detect a
+     running Ollama and list its models for a zero-cost path), model preset,
+     API key with "test connection". Stored in the user config dir (mode
+     600); optionally the OS keychain via `keyring` (MIT/Apache). `.env` and
+     flags keep working for development.
+   - Signing: macOS Gatekeeper needs a Developer ID + notarization ($99/yr);
+     Windows SmartScreen wants a code-signing certificate. Start unsigned
+     with clear instructions (or Homebrew), decide later.
 
 ## Style
 

@@ -16,8 +16,9 @@ Each case runs in a fresh conversation. `--out` appends one JSON line per case
 
 ## Spending guard
 
-`--price-in` / `--price-out` (USD per 1M tokens) are required for remote
-APIs. The run stops once the estimated spend passes `--max-cost` (default
+Prices come from the model presets (`crates/trainer-llm/models.json`,
+`chess-trainer models`), with cached input billed at its own price; give
+`--price-in` / `--price-out` (USD per 1M tokens) for other models. The run stops once the estimated spend passes `--max-cost` (default
 $0.25). A 7-case run is roughly 60k prompt + 15k completion tokens; reasoning
 models use more completion tokens.
 
@@ -106,3 +107,9 @@ in a tested line. After the fix ([results/2026-11-30-fireworks-fxe5.jsonl](resul
 deepseek-v4p1-flash passed with a correct answer (Black plays 16...a5; Rab1
 belongs after a3 and Bd4), but used 20 tool calls and 52k prompt tokens
 ($0.025). nemotron-lightning ran out of tokens without an answer.
+
+Cost note: results up to the fxe5 case were estimated without prompt caching
+(every prompt token at the full input price). Fireworks caches repeated
+prompt prefixes (e.g. 5,858 of 9,441 tokens on a follow-up, billed at $0.006
+instead of $0.30 per 1M for DeepSeek), so those costs are upper bounds. Runs
+from now on record `cached_prompt_tokens` and use the cached price.

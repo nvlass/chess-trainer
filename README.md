@@ -103,6 +103,16 @@ Tool calls show as chips you can click to see the raw facts the model got.
 The server listens on 127.0.0.1 only and the page and board are embedded in
 the binary. The same `--llm-*` options and environment variables apply.
 
+**Models and costs.** `chess-trainer models` lists the presets with their
+prices (USD per 1M tokens); without `--llm-model`, Fireworks uses the first
+(DeepSeek V4.1 Flash). In the web UI, pick the model in the coach panel —
+switching keeps the conversation — and every answer shows its tokens
+(cached and hidden "thinking" tokens included) and estimated cost, with a
+running session total. For a model without a preset, give
+`--llm-price-in` / `--llm-price-out` (and `--llm-price-cached`).
+`--llm-max-tool-rounds` (default 6) and `--llm-max-tool-calls` (default 30)
+end the model's tool phase; the answer itself is never cut short by them.
+
 `--llm-log logs/coach.jsonl` (or `$CHESS_TRAINER_LLM_LOG`) appends every coach
 exchange as one JSON line: your question, the full message sent (with the
 pre-computed analysis), each tool call with its result, the answer and token

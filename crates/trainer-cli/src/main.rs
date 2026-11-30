@@ -10,6 +10,7 @@ use trainer_core::engine::{Engine, Limit};
 use trainer_core::{board_view, features, notation, pgn, Board};
 use trainer_llm::bench::Case as BenchCase;
 use trainer_llm::modes::{self, Mode};
+use trainer_llm::provider::{Prices, Provider};
 use trainer_llm::{Event, OpenAiCompatible, OpenAiConfig, Session};
 
 #[derive(Parser)]
@@ -51,17 +52,40 @@ struct LlmArgs {
         default_value = "https://api.fireworks.ai/inference/v1"
     )]
     llm_url: String,
-    /// Model id, e.g. accounts/fireworks/models/<name>.
+    /// Model id, e.g. accounts/fireworks/models/<name>. Default: the first
+    /// preset (see `chess-trainer models`) when using Fireworks.
     #[arg(long, global = true, env = "CHESS_TRAINER_LLM_MODEL")]
     llm_model: Option<String>,
     /// Max tokens per reply, including a reasoning model's hidden thinking.
+    /// Default: the model preset's, else 4096.
+    #[arg(long, global = true, env = "CHESS_TRAINER_LLM_MAX_TOKENS")]
+    llm_max_tokens: Option<u32>,
+    /// Tool-calling rounds per question before the model must answer.
     #[arg(
         long,
         global = true,
-        env = "CHESS_TRAINER_LLM_MAX_TOKENS",
-        default_value_t = 4096
+        env = "CHESS_TRAINER_LLM_MAX_TOOL_ROUNDS",
+        default_value_t = 6
     )]
-    llm_max_tokens: u32,
+    llm_max_tool_rounds: usize,
+    /// Tool calls per question before the model must answer. Limits end the
+    /// tool phase, never the answer.
+    #[arg(
+        long,
+        global = true,
+        env = "CHESS_TRAINER_LLM_MAX_TOOL_CALLS",
+        default_value_t = 30
+    )]
+    llm_max_tool_calls: usize,
+    /// USD per 1M prompt tokens, for models without a preset.
+    #[arg(long, global = true)]
+    llm_price_in: Option<f64>,
+    /// USD per 1M cached prompt tokens (default: --llm-price-in).
+    #[arg(long, global = true)]
+    llm_price_cached: Option<f64>,
+    /// USD per 1M completion tokens, for models without a preset.
+    #[arg(long, global = true)]
+    llm_price_out: Option<f64>,
     /// Append every coach exchange (question, analysis sent, tool calls with
     /// results, answer, tokens) to this file as one JSON line.
     #[arg(long, global = true, env = "CHESS_TRAINER_LLM_LOG")]
@@ -84,20 +108,52 @@ impl LlmArgs {
         })
     }
 
-    fn session(&self) -> Result<Session> {
-        let Some(model) = &self.llm_model else {
-            bail!("set --llm-model or CHESS_TRAINER_LLM_MODEL to use 'ask'");
-        };
+    /// The configured model, or the first preset when talking to Fireworks.
+    fn model(&self) -> Result<String> {
+        match &self.llm_model {
+            Some(m) => Ok(m.clone()),
+            None if self.llm_url.contains("fireworks.ai") => Ok(trainer_llm::models::presets()
+                .first()
+                .map(|p| p.id.clone())
+                .unwrap_or_default()),
+            None => bail!("set --llm-model or CHESS_TRAINER_LLM_MODEL"),
+        }
+    }
+
+    /// Flags first, then the model's preset.
+    fn prices_for(&self, model: &str) -> Option<Prices> {
+        match (self.llm_price_in, self.llm_price_out) {
+            (Some(input), Some(output)) => Some(Prices {
+                input,
+                cached_input: self.llm_price_cached,
+                output,
+            }),
+            _ => trainer_llm::models::preset(model).map(|p| p.prices),
+        }
+    }
+
+    fn provider_for(&self, model: &str) -> Result<Box<dyn Provider>> {
         let key = self.api_key();
         if key.is_none() && !self.llm_url.starts_with("http://") {
             bail!("no API key: set CHESS_TRAINER_LLM_KEY (or FIREWORKS_KEY for Fireworks)");
         }
         let mut cfg = OpenAiConfig::new(&self.llm_url, key, model);
-        cfg.max_tokens = self.llm_max_tokens;
-        Ok(Session::new(
-            Box::new(OpenAiCompatible::new(cfg)),
-            trainer_llm::tools::specs(),
-        ))
+        cfg.max_tokens = self
+            .llm_max_tokens
+            .or_else(|| trainer_llm::models::preset(model).map(|p| p.max_tokens))
+            .unwrap_or(4096);
+        Ok(Box::new(OpenAiCompatible::new(cfg)))
+    }
+
+    fn session_for(&self, model: &str) -> Result<Session> {
+        let mut s = Session::new(self.provider_for(model)?, trainer_llm::tools::specs());
+        s.max_tool_rounds = self.llm_max_tool_rounds;
+        s.max_tool_calls = self.llm_max_tool_calls;
+        Ok(s)
+    }
+
+    fn session(&self) -> Result<Session> {
+        self.session_for(&self.model()?)
     }
 }
 
@@ -137,6 +193,8 @@ enum Cmd {
         #[arg(long, default_value_t = 8765)]
         port: u16,
     },
+    /// List the model presets with their prices.
+    Models,
     /// Run benchmark cases against the configured model and check the answers.
     Bench {
         #[arg(default_value = "bench/cases.json")]
@@ -147,10 +205,10 @@ enum Cmd {
         /// Append one JSON line per case (answer, tool calls, checks, cost).
         #[arg(long)]
         out: Option<PathBuf>,
-        /// USD per 1M prompt tokens (see bench/README.md).
+        /// USD per 1M prompt tokens; default the model preset's price.
         #[arg(long)]
         price_in: Option<f64>,
-        /// USD per 1M completion tokens.
+        /// USD per 1M completion tokens; default the model preset's price.
         #[arg(long)]
         price_out: Option<f64>,
         /// Stop once the estimated spend passes this many USD.
@@ -275,6 +333,22 @@ fn main() -> Result<()> {
             let mut a = analyzer(&cli)?;
             study(&mut a, game, start, !cli.ascii, &cli.llm)?;
         }
+        Cmd::Models => {
+            for m in trainer_llm::models::presets() {
+                let p = m.prices;
+                println!(
+                    "{:<28} ${:>5.2} in  ${:>5.3} cached  ${:>6.2} out  max {:>5}  {}",
+                    m.label,
+                    p.input,
+                    p.cached_input.unwrap_or(p.input),
+                    p.output,
+                    m.max_tokens,
+                    m.note
+                );
+                println!("    {}", m.id);
+            }
+            println!("(USD per 1M tokens; the first is the default for Fireworks)");
+        }
         Cmd::Serve { port } => web::serve(analyzer(&cli)?, cli.llm.clone(), *port)?,
         Cmd::Bench {
             cases,
@@ -284,13 +358,21 @@ fn main() -> Result<()> {
             price_out,
             max_cost,
         } => {
+            let model = cli.llm.model()?;
             let prices = match (price_in, price_out) {
-                (Some(i), Some(o)) => (*i, *o),
-                _ if cli.llm.llm_url.starts_with("http://") => (0.0, 0.0),
-                _ => bail!(
-                    "give --price-in and --price-out (USD per 1M tokens) so --max-cost can \
-                     guard spending; see bench/README.md"
-                ),
+                (Some(i), Some(o)) => Prices {
+                    input: *i,
+                    cached_input: None,
+                    output: *o,
+                },
+                _ => match cli.llm.prices_for(&model) {
+                    Some(p) => p,
+                    None if cli.llm.llm_url.starts_with("http://") => Prices::default(),
+                    None => bail!(
+                        "no preset prices for {model}: give --price-in and --price-out (USD \
+                         per 1M tokens) so --max-cost can guard spending; see bench/README.md"
+                    ),
+                },
             };
             let mut a = analyzer(&cli)?;
             bench(
@@ -681,7 +763,7 @@ fn bench(
     path: &std::path::Path,
     only: Option<&str>,
     out: Option<&std::path::Path>,
-    (price_in, price_out): (f64, f64),
+    prices: Prices,
     max_cost: f64,
 ) -> Result<()> {
     let text =
@@ -698,7 +780,7 @@ fn bench(
         ),
         None => None,
     };
-    let model = llm.llm_model.clone().unwrap_or_default();
+    let model = llm.model()?;
     let (mut spent, mut passed, mut run) = (0.0, 0, 0);
     for case in cases
         .iter()
@@ -747,8 +829,7 @@ fn bench(
         );
         let seconds = started.elapsed().as_secs_f64();
         let u = s.usage;
-        let cost =
-            (u.prompt_tokens as f64 * price_in + u.completion_tokens as f64 * price_out) / 1e6;
+        let cost = prices.cost(u);
         spent += cost;
         run += 1;
         let (answer, error) = match result {
@@ -775,7 +856,9 @@ fn bench(
                 "id": case.id, "model": model, "url": llm.llm_url, "mode": case.mode,
                 "pass": ok, "checks": checks, "error": error, "answer": answer,
                 "tool_calls": tool_calls, "prompt_tokens": u.prompt_tokens,
-                "completion_tokens": u.completion_tokens, "cost_usd": cost, "seconds": seconds,
+                "completion_tokens": u.completion_tokens,
+                "cached_prompt_tokens": u.cached_prompt_tokens,
+                "reasoning_tokens": u.reasoning_tokens, "cost_usd": cost, "seconds": seconds,
             });
             writeln!(f, "{line}")?;
         }
@@ -852,7 +935,8 @@ fn ask(
         },
     );
     if let Some(path) = &llm.llm_log {
-        if let Err(e) = rec.finish(path, s, before, &result) {
+        let prices = llm.model().ok().and_then(|m| llm.prices_for(&m));
+        if let Err(e) = rec.finish(path, s, before, prices, &result) {
             eprintln!("(could not write the coach log: {e:#})");
         }
     }
@@ -861,13 +945,10 @@ fn ask(
     if s.last_finish_reason.as_deref() == Some("length") {
         println!("  (answer cut off at the token limit; raise --llm-max-tokens)");
     }
-    let u = s.usage;
-    if u.prompt_tokens > before.prompt_tokens {
-        println!(
-            "  ({} prompt + {} completion tokens)",
-            u.prompt_tokens - before.prompt_tokens,
-            u.completion_tokens - before.completion_tokens
-        );
+    let u = s.usage.since(before);
+    if u.prompt_tokens > 0 {
+        let prices = llm.model().ok().and_then(|m| llm.prices_for(&m));
+        println!("  ({})", coach_log::usage_text(u, prices));
     }
     Ok(())
 }

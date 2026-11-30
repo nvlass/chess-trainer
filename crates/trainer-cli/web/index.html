@@ -75,6 +75,9 @@ main {
 #lines .pv { color: var(--muted); overflow-wrap: anywhere; }
 #lines .pv b { color: var(--text); font-weight: 600; }
 #evalText { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+.modelrow { display: flex; gap: 6px; margin-bottom: 4px; }
+.modelrow select, .modelrow input { flex: 1; min-width: 0; padding: 4px 6px; }
+#modelNote { margin-bottom: 8px; min-height: 1em; }
 .coachbar { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 #question { width: 100%; min-height: 60px; padding: 8px; resize: vertical; }
 #log { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; margin-top: 10px; }
@@ -152,7 +155,13 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
     </div>
 
     <div class="panel">
-      <h2>Coach <span class="grow"></span><button id="btnForget" title="Start a new conversation">Forget</button></h2>
+      <h2>Coach <span class="grow"></span><span class="hint" id="spent"></span><button id="btnForget" title="Start a new conversation">Forget</button></h2>
+      <div class="modelrow">
+        <select id="modelSel" title="Model for the next question; the conversation is kept"></select>
+        <input id="modelCustom" placeholder="accounts/fireworks/models/…" hidden>
+        <button id="modelCustomOk" hidden>Use</button>
+      </div>
+      <div class="hint" id="modelNote"></div>
       <textarea id="question" placeholder="Ask about this position, or describe your plan (“I was thinking Bxf6 and then Rxd7…”)"></textarea>
       <div class="coachbar">
         <button class="primary" id="btnAsk">Ask</button>
@@ -445,7 +454,7 @@ function alertMsg(text) {
 }
 function setBusy(b) {
   S.busy = b
-  for (const id of ["btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnForget"]) $(id).disabled = b
+  for (const id of ["btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnForget", "modelSel"]) $(id).disabled = b
 }
 
 async function coach(mode, side) {
@@ -479,13 +488,66 @@ async function coach(mode, side) {
       } else if (ev === "tool_result") { if (lastChip) lastChip.textContent = pretty(data.result) }
       else if (ev === "text") { answer += data.text; ans.innerHTML = md(answer); meta.textContent = "writing…" }
       else if (ev === "done") {
-        meta.textContent = `${data.model.split(" @ ")[0].split("/").pop()} ·${data.prompt_tokens} + ${data.completion_tokens} tokens` +
+        meta.textContent = `${data.model.split("/").pop()} · ${usageText(data)}` +
           (data.truncated ? " · cut off at the token limit: restart with a larger --llm-max-tokens (or CHESS_TRAINER_LLM_MAX_TOKENS)" : "")
+        showSpent(data.spent_usd, data.spent_incomplete)
       } else if (ev === "error") { c.classList.add("err"); meta.textContent = data.message }
     })
   } catch (e) { c.classList.add("err"); meta.textContent = e.message }
   setBusy(false)
 }
+const num = n => n.toLocaleString("en-US")
+function usageText(d) {
+  let t = `${num(d.prompt_tokens)} prompt`
+  if (d.cached_prompt_tokens) t += ` (${num(d.cached_prompt_tokens)} cached)`
+  t += ` + ${num(d.completion_tokens)} completion`
+  if (d.reasoning_tokens) t += ` (${num(d.reasoning_tokens)} thinking)`
+  t += " tokens"
+  if (d.cost_usd !== null && d.cost_usd !== undefined) t += ` · $${d.cost_usd.toFixed(4)}`
+  return t
+}
+function showSpent(usd, incomplete) {
+  $("spent").textContent = usd > 0 || incomplete ? `session ≈ $${usd.toFixed(4)}${incomplete ? "+" : ""}` : ""
+  $("spent").title = incomplete ? "Some answers used a model without known prices" : "Estimated from the model's published prices"
+}
+const price = p => p ? `$${p.input}/$${p.output} per 1M` : "price unknown"
+
+// --- model selector -------------------------------------------------------------
+async function loadModels() {
+  const r = await api("/api/models")
+  S.limits = `Up to ${r.max_tool_calls} tool calls in ${r.max_tool_rounds} rounds per question.`
+  const sel = $("modelSel"); sel.innerHTML = ""
+  let found = false
+  for (const p of r.presets) {
+    const o = document.createElement("option"); o.value = p.id
+    o.textContent = `${p.label} — ${price(p.prices)}`
+    o.dataset.note = p.note
+    if (p.id === r.current) { o.selected = true; found = true }
+    sel.append(o)
+  }
+  if (r.current && !found) {
+    const o = document.createElement("option"); o.value = r.current; o.selected = true
+    o.textContent = `${r.current.split("/").pop()} — ${price(r.current_prices)}`; o.dataset.note = "Custom model."
+    sel.append(o)
+  }
+  const c = document.createElement("option"); c.value = "__custom"; c.textContent = "Custom model id…"; sel.append(c)
+  $("modelNote").textContent = noteFor(sel)
+}
+const noteFor = sel => { const o = sel.selectedOptions[0]; return o && o.dataset.note ? `${o.dataset.note} ${S.limits || ""}`.trim() : "" }
+async function setModel(id) {
+  try { await api("/api/model", {model: id}); await loadModels() }
+  catch (e) { alertMsg(`Model: ${e.message}`) }
+}
+$("modelSel").onchange = e => {
+  const custom = e.target.value === "__custom"
+  $("modelCustom").hidden = $("modelCustomOk").hidden = !custom
+  if (custom) $("modelCustom").focus(); else setModel(e.target.value)
+}
+$("modelCustomOk").onclick = () => {
+  const id = $("modelCustom").value.trim(); if (!id) return
+  $("modelCustom").hidden = $("modelCustomOk").hidden = true; setModel(id)
+}
+
 function moveLabel() {
   const fen = currentFen(); const {n, white} = moveNo(fen)
   return `move ${n}, ${white ? "White" : "Black"} to move`
@@ -554,9 +616,11 @@ function md(src) {
 
 // --- start -------------------------------------------------------------------
 api("/api/info").then(i => {
-  $("info").textContent = `${i.engine}${i.model ? " · " + i.model.split("/").pop() : " · no LLM model set"}`
+  $("info").textContent = i.engine
   $("engineName").textContent = i.engine
+  showSpent(i.spent_usd, i.spent_incomplete)
 }).catch(() => {})
+loadModels().catch(e => { $("modelNote").textContent = e.message })
 refresh()
 </script>
 </body>

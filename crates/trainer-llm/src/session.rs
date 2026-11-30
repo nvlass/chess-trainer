@@ -60,7 +60,11 @@ pub struct Session {
     provider: Box<dyn Provider>,
     tools: Vec<ToolSpec>,
     messages: Vec<Message>,
+    /// Tool-calling rounds per question; then the model must answer.
     pub max_tool_rounds: usize,
+    /// Tool calls per question; then the model must answer. Calls past the
+    /// limit in the same round get an error result (every call needs one).
+    pub max_tool_calls: usize,
     pub usage: Usage,
     /// Finish reason of the last answer; "length" means it was cut off.
     pub last_finish_reason: Option<String>,
@@ -73,6 +77,7 @@ impl Session {
             tools,
             messages: vec![Message::System(SYSTEM_PROMPT.to_string())],
             max_tool_rounds: 6,
+            max_tool_calls: 30,
             usage: Usage::default(),
             last_finish_reason: None,
         }
@@ -80,6 +85,11 @@ impl Session {
 
     pub fn provider_name(&self) -> String {
         self.provider.name()
+    }
+
+    /// Switch model/provider, keeping the conversation.
+    pub fn set_provider(&mut self, provider: Box<dyn Provider>) {
+        self.provider = provider;
     }
 
     pub fn messages(&self) -> &[Message] {
@@ -94,8 +104,10 @@ impl Session {
     /// Ask one question. `run_tool(name, raw_json_args)` executes a tool and
     /// returns its JSON result. The first turn is not streamed (the model is
     /// expected to call tools); turns after tool results are streamed, since
-    /// they are usually the explanation. After `max_tool_rounds` the model is
-    /// made to answer without further tools.
+    /// they are usually the explanation. After `max_tool_rounds` rounds or
+    /// `max_tool_calls` calls the model is made to answer without further
+    /// tools — the limits end the tool phase, never the answer. An identical
+    /// repeated call gets a short pointer to the earlier result.
     ///
     /// On error the conversation is rolled back to before the question.
     pub fn ask(
@@ -118,11 +130,13 @@ impl Session {
         run_tool: &mut dyn FnMut(&str, &str) -> String,
         on_event: &mut dyn FnMut(Event),
     ) -> Result<String, LlmError> {
+        let mut seen: Vec<(String, String)> = Vec::new();
         for round in 0..=self.max_tool_rounds {
+            let tools_allowed = round < self.max_tool_rounds && seen.len() < self.max_tool_calls;
             let req = ChatRequest {
                 messages: &self.messages,
                 tools: &self.tools,
-                tool_choice: if round < self.max_tool_rounds {
+                tool_choice: if tools_allowed {
                     ToolChoice::Auto
                 } else {
                     ToolChoice::None
@@ -140,7 +154,7 @@ impl Session {
             }
             self.last_finish_reason = resp.finish_reason.clone();
             // With tool_choice none, a stray tool call is ignored.
-            let calls = if round < self.max_tool_rounds {
+            let calls = if tools_allowed {
                 resp.tool_calls
             } else {
                 Vec::new()
@@ -160,7 +174,21 @@ impl Session {
                     name: &c.name,
                     arguments: &c.arguments,
                 });
-                let result = run_tool(&c.name, &c.arguments);
+                let key = (c.name.clone(), c.arguments.trim().to_string());
+                let result = if let Some(k) = seen.iter().position(|s| *s == key) {
+                    format!(
+                        "{{\"note\": \"same call as tool call {} of this question; \
+                         its result is above\"}}",
+                        k + 1
+                    )
+                } else if seen.len() >= self.max_tool_calls {
+                    "{\"error\": \"tool-call limit reached for this question; answer \
+                     with what you have\"}"
+                        .to_string()
+                } else {
+                    run_tool(&c.name, &c.arguments)
+                };
+                seen.push(key);
                 on_event(Event::ToolResult {
                     name: &c.name,
                     result: &result,
@@ -234,6 +262,7 @@ mod tests {
             usage: Some(Usage {
                 prompt_tokens: 10,
                 completion_tokens: 1,
+                ..Usage::default()
             }),
             ..Default::default()
         }
@@ -323,6 +352,70 @@ mod tests {
         assert!(
             matches!(s.messages().last(), Some(Message::Assistant { tool_calls, .. }) if tool_calls.is_empty())
         );
+    }
+
+    fn answer(text: &str) -> ChatResponse {
+        ChatResponse {
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn repeated_calls_are_not_rerun() {
+        let (mut s, _) = session(vec![
+            call("a", "threats", "{}"),
+            call("b", "threats", " {} "),
+            answer("done"),
+        ]);
+        let mut runs = 0;
+        s.ask(
+            "?".into(),
+            &mut |_, _| {
+                runs += 1;
+                "{}".into()
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(runs, 1);
+        assert!(matches!(&s.messages()[5], Message::Tool { content, .. }
+            if content.contains("same call as tool call 1")));
+    }
+
+    #[test]
+    fn the_call_limit_ends_the_tool_phase_not_the_answer() {
+        // One round asks for three calls; only two are allowed.
+        let mut three = call("a", "threats", "{}");
+        three.tool_calls.push(ToolCall {
+            id: "b".into(),
+            name: "legal_moves".into(),
+            arguments: "{}".into(),
+        });
+        three.tool_calls.push(ToolCall {
+            id: "c".into(),
+            name: "engine_lines".into(),
+            arguments: "{}".into(),
+        });
+        let (mut s, log) = session(vec![three, answer("the answer")]);
+        s.max_tool_calls = 2;
+        let mut runs = 0;
+        let a = s
+            .ask(
+                "?".into(),
+                &mut |_, _| {
+                    runs += 1;
+                    "{}".into()
+                },
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_eq!((a.as_str(), runs), ("the answer", 2));
+        // Every call got a result; the third one says the limit was reached.
+        assert!(matches!(&s.messages()[5], Message::Tool { content, .. }
+            if content.contains("limit reached")));
+        let choices: Vec<ToolChoice> = log.lock().unwrap().iter().map(|l| l.1).collect();
+        assert_eq!(choices, vec![ToolChoice::Auto, ToolChoice::None]);
     }
 
     #[test]

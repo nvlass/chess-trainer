@@ -3,6 +3,7 @@
 //! narrates tool results; it never calculates chess itself.
 
 pub mod bench;
+pub mod models;
 pub mod modes;
 pub mod openai;
 pub mod provider;
