@@ -20,9 +20,9 @@ judge_move or test_line, and compare with engine_lines. A common verdict is \
 group candidate moves into ideas (plans) rather than listing moves.
 - threats shows what the side NOT to move would do with a free move.
 
-Scores in tool results: {\"centipawns\":N} is N hundredths of a pawn (350 \
-centipawns = 3.5 pawns); {\"mate_in\":N} is mate in N moves, negative N means \
-being mated. Each field says whose point of view it uses (eval_white = \
+Scores in tool results: {\"pawns\":X} is an advantage worth X pawns; \
+{\"mate_in\":N} is mate in N moves, negative N means being mated. Fields \
+ending in _cp are centipawns (100 = one pawn). Always talk in pawns. Each field says whose point of view it uses (eval_white = \
 White's; eval_after and best_eval in judge_move = the mover's). Convert to the \
 side the user cares about before explaining. Prefer the *_text fields, which \
 already say it in words: quote their numbers rather than converting yourself.
@@ -54,6 +54,8 @@ pub struct Session {
     messages: Vec<Message>,
     pub max_tool_rounds: usize,
     pub usage: Usage,
+    /// Finish reason of the last answer; "length" means it was cut off.
+    pub last_finish_reason: Option<String>,
 }
 
 impl Session {
@@ -64,6 +66,7 @@ impl Session {
             messages: vec![Message::System(SYSTEM_PROMPT.to_string())],
             max_tool_rounds: 6,
             usage: Usage::default(),
+            last_finish_reason: None,
         }
     }
 
@@ -127,6 +130,7 @@ impl Session {
             if let Some(u) = resp.usage {
                 self.usage.add(u);
             }
+            self.last_finish_reason = resp.finish_reason.clone();
             // With tool_choice none, a stray tool call is ignored.
             let calls = if round < self.max_tool_rounds {
                 resp.tool_calls

@@ -27,16 +27,26 @@ pub enum EngineError {
 }
 
 /// Evaluation from the point of view of the side to move.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-/// Serialises as `{"centipawns": N}` or `{"mate_in": N}`, so the unit is
-/// never left to guess.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Serialises as `{"pawns": 1.25}` or `{"mate_in": N}`: the unit is in the
+/// name, and readers (LLMs included) never convert centipawns themselves.
 pub enum Score {
     /// Centipawns.
-    #[serde(rename = "centipawns")]
     Cp(i32),
     /// Mate in N moves (negative: getting mated).
-    #[serde(rename = "mate_in")]
     Mate(i32),
+}
+
+impl Serialize for Score {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut m = s.serialize_map(Some(1))?;
+        match *self {
+            Score::Cp(c) => m.serialize_entry("pawns", &(c as f64 / 100.0))?,
+            Score::Mate(n) => m.serialize_entry("mate_in", &n)?,
+        }
+        m.end()
+    }
 }
 
 impl Score {
@@ -74,17 +84,12 @@ impl Score {
             Score::Mate(n) => format!("Black mates in {}", -n),
             Score::Cp(c) => {
                 let side = if c > 0 { "White" } else { "Black" };
-                let pawns = c.unsigned_abs() as f64 / 100.0;
-                let shown = self.display();
+                let shown = format!("{} pawns", self.display());
                 match c.unsigned_abs() {
                     0..=29 => format!("roughly equal ({shown})"),
-                    30..=99 => {
-                        format!("{side} is slightly better ({shown}, about {pawns:.1} pawns)")
-                    }
-                    100..=299 => {
-                        format!("{side} is clearly better ({shown}, about {pawns:.1} pawns)")
-                    }
-                    _ => format!("{side} is winning ({shown}, about {pawns:.1} pawns)"),
+                    30..=99 => format!("{side} is slightly better ({shown})"),
+                    100..=299 => format!("{side} is clearly better ({shown})"),
+                    _ => format!("{side} is winning ({shown})"),
                 }
             }
         }
@@ -380,18 +385,21 @@ mod tests {
 
     #[test]
     fn white_pov_scores_in_words() {
-        assert_eq!(Score::Cp(12).describe_white(), "roughly equal (+0.12)");
+        assert_eq!(
+            Score::Cp(12).describe_white(),
+            "roughly equal (+0.12 pawns)"
+        );
         assert_eq!(
             Score::Cp(-45).describe_white(),
-            "Black is slightly better (-0.45, about 0.5 pawns)"
+            "Black is slightly better (-0.45 pawns)"
         );
         assert_eq!(
             Score::Cp(185).describe_white(),
-            "White is clearly better (+1.85, about 1.9 pawns)"
+            "White is clearly better (+1.85 pawns)"
         );
         assert_eq!(
             Score::Cp(850).describe_white(),
-            "White is winning (+8.50, about 8.5 pawns)"
+            "White is winning (+8.50 pawns)"
         );
         assert_eq!(Score::Mate(3).describe_white(), "White mates in 3");
         assert_eq!(Score::Mate(-2).describe_white(), "Black mates in 2");
@@ -400,7 +408,8 @@ mod tests {
     #[test]
     fn score_json_names_its_unit() {
         let j = |s: Score| serde_json::to_string(&s).unwrap();
-        assert_eq!(j(Score::Cp(-35)), r#"{"centipawns":-35}"#);
+        assert_eq!(j(Score::Cp(-35)), r#"{"pawns":-0.35}"#);
+        assert_eq!(j(Score::Cp(804)), r#"{"pawns":8.04}"#);
         assert_eq!(j(Score::Mate(3)), r#"{"mate_in":3}"#);
     }
 

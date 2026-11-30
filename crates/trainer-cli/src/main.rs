@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use trainer_core::analysis::{Analyzer, Verdict};
 use trainer_core::engine::{Engine, Limit};
 use trainer_core::{board_view, features, notation, pgn, Board};
+use trainer_llm::modes::{self, Mode};
 use trainer_llm::{Event, OpenAiCompatible, OpenAiConfig, Session};
 
 #[derive(Parser)]
@@ -339,6 +340,8 @@ commands:
   features                      loose pieces, pins, pawns, king safety
   play <move>                   play a move on the board (leaves the game line)
   ask <question>                ask the coach in plain words (needs an LLM endpoint)
+  plan <idea>                   coach: check my plan (right idea? right move order?)
+  explore [white|black] [text]  coach: what's good here for a side (default: side to move)
   forget                        clear the coach's conversation
   fen                           print the FEN
   q / quit";
@@ -507,9 +510,17 @@ fn study(
                     None => println!("in check — cannot pass"),
                 },
                 "features" => print_features(&features::features(&board)),
-                "ask" => {
-                    if rest.is_empty() {
-                        bail!("ask <question>");
+                "ask" | "plan" | "explore" => {
+                    let (mode, text) = match cmd {
+                        "plan" => (Some(Mode::CheckPlan), rest),
+                        "explore" => {
+                            let (side, text) = explore_side(rest, board.side_to_move());
+                            (Some(Mode::Explore(side)), text)
+                        }
+                        _ => (None, rest),
+                    };
+                    if text.is_empty() && !matches!(mode, Some(Mode::Explore(_))) {
+                        bail!("{cmd} <text>");
                     }
                     if coach.is_none() {
                         let s = llm.session()?;
@@ -518,7 +529,15 @@ fn study(
                     }
                     let s = coach.as_mut().unwrap();
                     let context = position_context(&game, ply, off_line.is_some(), &board);
-                    ask(s, a, &board, context, rest, llm.llm_verbose)?;
+                    let msg = match mode {
+                        None => format!("{context}\nQuestion: {text}"),
+                        Some(m) => {
+                            eprintln!("(analysing…)");
+                            let b = modes::bundle(a, &board, m).map_err(anyhow::Error::msg)?;
+                            modes::message(&context, m, &board, &b, text)
+                        }
+                    };
+                    ask(s, a, &board, msg, llm.llm_verbose)?;
                 }
                 "forget" => {
                     if let Some(s) = coach.as_mut() {
@@ -569,15 +588,17 @@ fn position_context(game: &Option<pgn::Game>, ply: usize, off_line: bool, board:
     out
 }
 
-fn ask(
-    s: &mut Session,
-    a: &mut Analyzer,
-    board: &Board,
-    context: String,
-    question: &str,
-    verbose: bool,
-) -> Result<()> {
-    let msg = format!("{context}\nQuestion: {question}");
+/// `explore`, `explore black`, `explore w what about the queen?`
+fn explore_side(rest: &str, side_to_move: cozy_chess::Color) -> (cozy_chess::Color, &str) {
+    let (first, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+    match first.to_ascii_lowercase().as_str() {
+        "white" | "w" => (cozy_chess::Color::White, tail.trim()),
+        "black" | "b" => (cozy_chess::Color::Black, tail.trim()),
+        _ => (side_to_move, rest),
+    }
+}
+
+fn ask(s: &mut Session, a: &mut Analyzer, board: &Board, msg: String, verbose: bool) -> Result<()> {
     let mut started = false;
     let before = s.usage;
     s.ask(
@@ -603,6 +624,9 @@ fn ask(
         },
     )?;
     println!();
+    if s.last_finish_reason.as_deref() == Some("length") {
+        println!("  (answer cut off at the token limit; raise --llm-max-tokens)");
+    }
     let u = s.usage;
     if u.prompt_tokens > before.prompt_tokens {
         println!(

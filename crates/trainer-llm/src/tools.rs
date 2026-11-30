@@ -79,6 +79,22 @@ pub fn specs() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "check_plan",
+            description: "Check a plan for the side to move: give that side's own intended \
+                moves in order, WITHOUT the opponent's replies (e.g. \"Rd1 Rxd7\"). The first \
+                move must be legal now. Judges the first move against the engine and finds plan \
+                moves inside the engine's own line, so it can tell \"right idea, wrong move \
+                order\" apart from a wrong idea. verdict_text states the result in words.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "plan_moves": {"type": "string", "description": "SAN, space-separated, side to move only."},
+                    "after_moves": after,
+                },
+                "required": ["plan_moves"],
+            }),
+        },
+        ToolSpec {
             name: "legal_moves",
             description: "Legal moves in SAN, optionally only those of the piece on one square. \
                 Use this to turn an idea (\"bring the knight to the kingside\") into concrete \
@@ -129,21 +145,61 @@ struct LegalArgs {
     after_moves: Option<String>,
 }
 
-#[derive(Serialize)]
-struct EngineLine {
-    rank: usize,
-    eval_white: Score,
-    eval_text: String,
-    material_after_line: features::MaterialBalance,
-    depth: u32,
-    line: String,
+#[derive(Deserialize)]
+struct PlanArgs {
+    plan_moves: String,
+    #[serde(default)]
+    after_moves: Option<String>,
 }
 
 #[derive(Serialize)]
-struct EngineLines {
-    fen: String,
-    side_to_move: &'static str,
-    lines: Vec<EngineLine>,
+pub struct EngineLine {
+    pub rank: usize,
+    pub eval_white: Score,
+    pub eval_text: String,
+    pub material_after_line: features::MaterialBalance,
+    pub depth: u32,
+    pub line: String,
+}
+
+#[derive(Serialize)]
+pub struct EngineLines {
+    pub fen: String,
+    pub side_to_move: &'static str,
+    pub lines: Vec<EngineLine>,
+}
+
+/// Top `count` (1–5) engine lines with White-POV evals in numbers and words.
+pub fn engine_lines(
+    analyzer: &mut Analyzer,
+    b: &Board,
+    count: usize,
+) -> Result<EngineLines, String> {
+    if notation::legal_moves(b).is_empty() {
+        return Err("no legal moves: the game is over in this position".into());
+    }
+    let res = analyzer
+        .analyse(b, count.clamp(1, 5))
+        .map_err(|e| e.to_string())?;
+    Ok(EngineLines {
+        fen: res.fen,
+        side_to_move: res.side_to_move,
+        lines: res
+            .lines
+            .into_iter()
+            .map(|l| {
+                let eval_white = l.score.white_pov(b.side_to_move());
+                EngineLine {
+                    rank: l.rank,
+                    eval_white,
+                    eval_text: eval_white.describe_white(),
+                    material_after_line: features::material_after(b, &l.moves),
+                    depth: l.depth,
+                    line: l.san,
+                }
+            })
+            .collect(),
+    })
 }
 
 fn args<T: DeserializeOwned>(raw: &str) -> Result<T, String> {
@@ -213,32 +269,20 @@ pub fn run(analyzer: &mut Analyzer, board: &Board, name: &str, raw: &str) -> Str
     let result = run_static(board, name, raw).unwrap_or_else(|| match name {
         "engine_lines" => args::<LinesArgs>(raw).and_then(|a| {
             let b = reach(board, &a.after_moves)?;
-            let k = a.count.unwrap_or(3).clamp(1, 5);
-            if notation::legal_moves(&b).is_empty() {
-                return Err("no legal moves: the game is over in this position".into());
-            }
-            let res = analyzer.analyse(&b, k).map_err(|e| e.to_string())?;
-            to_value(&EngineLines {
-                fen: res.fen,
-                side_to_move: res.side_to_move,
-                lines: res
-                    .lines
-                    .into_iter()
-                    .map(|l| EngineLine {
-                        rank: l.rank,
-                        eval_white: l.score.white_pov(b.side_to_move()),
-                        eval_text: l.score.white_pov(b.side_to_move()).describe_white(),
-                        material_after_line: features::material_after(&b, &l.moves),
-                        depth: l.depth,
-                        line: l.san,
-                    })
-                    .collect(),
-            })
+            to_value(&engine_lines(analyzer, &b, a.count.unwrap_or(3))?)
         }),
         "judge_move" => args::<JudgeArgs>(raw).and_then(|a| {
             let b = reach(board, &a.after_moves)?;
             let mv = notation::parse_move(&b, &a.mv).map_err(|e| e.to_string())?;
             to_value(&analyzer.judge_move(&b, mv).map_err(|e| e.to_string())?)
+        }),
+        "check_plan" => args::<PlanArgs>(raw).and_then(|a| {
+            let b = reach(board, &a.after_moves)?;
+            to_value(
+                &analyzer
+                    .check_plan(&b, &a.plan_moves)
+                    .map_err(|e| e.to_string())?,
+            )
         }),
         "test_line" => args::<LineArgs>(raw).and_then(|a| {
             to_value(

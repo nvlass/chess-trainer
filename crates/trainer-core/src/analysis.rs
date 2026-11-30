@@ -18,6 +18,8 @@ pub enum AnalysisError {
     Notation(#[from] NotationError),
     #[error("the game is over in this position")]
     GameOver,
+    #[error("the plan has no moves")]
+    EmptyPlan,
 }
 
 /// How costly a move was, in the usual vocabulary.
@@ -72,6 +74,8 @@ pub struct MoveJudgement {
     pub continuation: String,
     /// Engine's main line starting with the best move.
     pub best_line: String,
+    #[serde(skip)]
+    pub best_line_moves: Vec<Move>,
     /// `eval_after` / `best_eval` in words, naming the side.
     pub eval_after_text: String,
     pub best_eval_text: String,
@@ -252,6 +256,7 @@ impl Analyzer {
             verdict: Verdict::from_loss(loss_cp),
             continuation,
             best_line: best_line.san.clone(),
+            best_line_moves: best_line.moves.clone(),
             eval_after_text: eval_after.white_pov(mover).describe_white(),
             best_eval_text: best_score.white_pov(mover).describe_white(),
             material_now: material_balance(board),

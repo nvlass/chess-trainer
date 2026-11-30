@@ -114,11 +114,12 @@ pub fn parse_line(board: &Board, text: &str) -> Result<(Vec<Move>, Board), Notat
     Ok((moves, b))
 }
 
-/// `12.` -> ``, `12...Nf6` -> `Nf6`, `Nf6` -> `Nf6`.
+/// `12.` -> ``, `12...Nf6` -> `Nf6`, `Nf6` -> `Nf6`. Digits only count as a
+/// move number when a dot follows, so `0-0` survives.
 pub fn strip_move_number(tok: &str) -> &str {
     let t = tok.trim_start_matches(|c: char| c.is_ascii_digit());
-    if t.len() != tok.len() {
-        t.trim_start_matches('.')
+    if t.len() != tok.len() && t.starts_with('.') {
+        t.trim_start_matches('.').trim_start()
     } else {
         tok
     }
@@ -189,6 +190,21 @@ pub fn legal_moves(board: &Board) -> Vec<Move> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn move_numbers_are_stripped_but_zero_castling_survives() {
+        assert_eq!(strip_move_number("12."), "");
+        assert_eq!(strip_move_number("12...Nf6"), "Nf6");
+        assert_eq!(strip_move_number("14. Rd1"), "Rd1");
+        assert_eq!(strip_move_number("0-0"), "0-0");
+        assert_eq!(strip_move_number("0-0-0"), "0-0-0");
+        let b = Board::default();
+        let (moves, _) = parse_line(&b, "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. 0-0").unwrap();
+        assert_eq!(
+            format_line(&b, &moves),
+            "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. O-O"
+        );
+    }
 
     fn b(fen: &str) -> Board {
         fen.parse().unwrap()

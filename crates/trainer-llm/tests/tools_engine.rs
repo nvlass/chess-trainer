@@ -73,3 +73,52 @@ fn judge_reports_words_and_material_for_the_opera_sacrifice() {
     assert!(v["material_after_continuation"]["text"].is_string());
     assert!(v["material_after_best_line"]["text"].is_string());
 }
+
+const OPERA_13: &str = "3rkb1r/p2nqppp/5n2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR3R w k - 3 13";
+
+#[test]
+fn check_plan_spots_the_wrong_move_order() {
+    let Some(mut a) = analyzer() else { return };
+    let b: Board = OPERA_13.parse().unwrap();
+    let v: Value =
+        serde_json::from_str(&run(&mut a, &b, "check_plan", r#"{"plan_moves":"Rxd7"}"#)).unwrap();
+    assert_eq!(v["verdict"], "engine_agrees", "{v}");
+    // Same idea, but starting with the bishop trade: Rxd7 is the engine's first move.
+    let v: Value = serde_json::from_str(&run(
+        &mut a,
+        &b,
+        "check_plan",
+        r#"{"plan_moves":"Bxf6 Rxd7"}"#,
+    ))
+    .unwrap();
+    assert_eq!(v["verdict"], "right_idea_wrong_order", "{v}");
+    assert_eq!(v["plan_moves_in_engine_line"][0]["engine_move"], "13. Rxd7");
+    assert!(v["verdict_text"]
+        .as_str()
+        .unwrap()
+        .starts_with("Right idea"));
+    let v: Value =
+        serde_json::from_str(&run(&mut a, &b, "check_plan", r#"{"plan_moves":"Ke2"}"#)).unwrap();
+    assert!(v["error"].is_string(), "{v}");
+}
+
+#[test]
+fn explore_bundle_for_the_side_not_to_move_uses_a_free_move() {
+    use trainer_llm::modes::{bundle, Mode};
+    let Some(mut a) = analyzer() else { return };
+    let b: Board = OPERA_13.parse().unwrap();
+    let own = bundle(&mut a, &b, Mode::Explore(trainer_core::Color::White)).unwrap();
+    assert!(own.free_move_lines.is_none());
+    assert_eq!(own.engine_lines.lines.len(), 3);
+    assert!(own.opponent_threat.is_some());
+
+    let other = bundle(&mut a, &b, Mode::Explore(trainer_core::Color::Black)).unwrap();
+    assert_eq!(other.for_side, "black");
+    let free = other.free_move_lines.expect("free-move lines for Black");
+    assert_eq!(free.side_to_move, "black");
+    assert!(
+        free.lines[0].line.starts_with("13..."),
+        "{}",
+        free.lines[0].line
+    );
+}

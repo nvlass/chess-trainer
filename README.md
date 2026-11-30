@@ -5,8 +5,8 @@ a position, say what you were thinking — and get an answer grounded in
 Stockfish, explained in words.
 
 > **Status:** early. The engine, notation, PGN and position-feature layers work
-> and are tested; a first LLM coach (`ask` in `study`, OpenAI-compatible
-> backends) is in. Coaching modes and the web UI come next. See
+> and are tested; the LLM coach (`ask`, `plan`, `explore` in `study`,
+> OpenAI-compatible backends) is in. The web UI comes next. See
 > [Roadmap](#roadmap).
 
 ## Design rule
@@ -60,7 +60,8 @@ $B study examples/opera.pgn
 
 In `study`: `n`/`p`/`g <ply>` to move, `best [k]`, `judge <move>`,
 `try <moves...>`, `threats`, `features`, `play <move>`, `flip`, `help`, and
-`ask <question>` / `forget` for the LLM coach.
+`ask <question>`, `plan <idea>`, `explore [white|black]` and `forget` for the
+LLM coach.
 
 ### The coach (`ask`)
 
@@ -75,7 +76,19 @@ export CHESS_TRAINER_LLM_KEY=...        # or FIREWORKS_KEY for Fireworks
 $B study examples/opera.pgn
 > g 24
 > ask I want to give up a rook on d7 to open the d-file. Does that work?
+> plan take the knight on f6 first, then sacrifice the rook on d7
+> explore black
 ```
+
+- `plan <idea>` — **check my plan**: the idea is turned into moves and run
+  through `check_plan`, which compares them with the engine's own line and
+  tells "right idea, wrong move order" apart from a wrong idea.
+- `explore [white|black]` — **what's good here**: candidate moves grouped into
+  ideas. For the side *not* to move it uses a null move ("what would Black do
+  with a free move?") and then says what the side to move will actually do.
+
+Both modes send a pre-computed analysis (engine lines, threats, features) with
+the question, so the model needs few or no tool calls.
 
 For a local `llama-server`, use `--llm-url http://localhost:8080/v1` (no key
 needed for `http://`). `--llm-verbose` shows tool results.
@@ -102,14 +115,15 @@ and skip themselves when none is installed.
 
 ## Roadmap
 
-- [ ] LLM layer: tool schemas over `analysis`/`features`, tool-calling loop
-- [ ] Providers: Anthropic; OpenAI-compatible (Fireworks, OpenRouter,
+- [x] LLM layer: tool schemas over `analysis`/`features`, tool-calling loop
+- [x] Providers: OpenAI-compatible (Fireworks, OpenRouter,
       llama.cpp `llama-server`, …). Notes for Fireworks: usage arrives in the
       last stream chunk; set `context_length_exceeded_behavior: "error"`;
       accumulate streamed tool calls by `index` *and* `id`; strip reasoning
       (`reasoning_content` / `<think>`). Tool-calling turns non-streaming,
       only the final explanation streamed.
-- [ ] Modes: "check my plan" and "what's good here", with pre-computed bundles
+- [ ] Anthropic provider (the trait is ready)
+- [x] Modes: "check my plan" and "what's good here", with pre-computed bundles
 - [ ] Maia (via lc0) for human-likely moves at a given rating
 - [ ] Local web UI: `axum` server + single static page with
       [cm-chessboard](https://github.com/shaack/cm-chessboard) (MIT), embedded
@@ -117,6 +131,9 @@ and skip themselves when none is installed.
 - [ ] PGN side variations, PGN export of annotated games
 - [ ] Release binaries per OS from CI
 - [ ] A small benchmark: positions + "I was thinking…" notes, run per backend
+- [ ] Saved analyses: store questions, the analysis bundle and the coach's
+      answers per position; review and revisit them later, and re-run a saved
+      question with a different model to compare
 
 ## Licensing
 

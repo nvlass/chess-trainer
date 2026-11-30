@@ -1,0 +1,127 @@
+//! The two coaching modes: each is mode instructions plus a pre-computed
+//! analysis bundle, so the model starts from the facts and needs few tool
+//! calls. The bundle is computed here, never by the model.
+
+use crate::tools::{engine_lines, EngineLines};
+use cozy_chess::{Board, Color};
+use serde::Serialize;
+use trainer_core::analysis::{Analyzer, ThreatReport};
+use trainer_core::engine::{color_name, Score};
+use trainer_core::features::{self, Features};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    CheckPlan,
+    Explore(Color),
+}
+
+#[derive(Serialize)]
+pub struct Bundle {
+    pub fen: String,
+    pub side_to_move: &'static str,
+    /// The side the user asked about.
+    pub for_side: &'static str,
+    /// Current position, from White's point of view.
+    pub eval_white: Score,
+    pub eval_text: String,
+    /// Engine's best lines for the side to move in the real position.
+    pub engine_lines: EngineLines,
+    /// What the side NOT to move would play if the side to move passed:
+    /// the opponent's threat. Absent when the side to move is in check.
+    pub opponent_threat: Option<ThreatReport>,
+    /// Only when `for_side` is not to move: its best lines if it had a free
+    /// move (null move). Hypothetical — the other side really moves next.
+    pub free_move_lines: Option<EngineLines>,
+    pub features: Features,
+}
+
+pub fn bundle(analyzer: &mut Analyzer, board: &Board, mode: Mode) -> Result<Bundle, String> {
+    let stm = board.side_to_move();
+    let for_side = match mode {
+        Mode::CheckPlan => stm,
+        Mode::Explore(c) => c,
+    };
+    let lines = engine_lines(analyzer, board, 3)?;
+    let best = lines.lines.first().ok_or("the engine returned no lines")?;
+    let (eval_white, eval_text) = (best.eval_white, best.eval_text.clone());
+    let opponent_threat = analyzer.threats(board).map_err(|e| e.to_string())?;
+    let free_move_lines = match (for_side != stm, board.null_move()) {
+        (true, Some(passed)) => Some(engine_lines(analyzer, &passed, 3)?),
+        _ => None,
+    };
+    Ok(Bundle {
+        fen: board.to_string(),
+        side_to_move: color_name(stm),
+        for_side: color_name(for_side),
+        eval_white,
+        eval_text,
+        engine_lines: lines,
+        opponent_threat,
+        free_move_lines,
+        features: features::features(board),
+    })
+}
+
+fn side(c: Color) -> &'static str {
+    match c {
+        Color::White => "White",
+        Color::Black => "Black",
+    }
+}
+
+pub fn instructions(mode: Mode, board: &Board) -> String {
+    let stm = side(board.side_to_move());
+    match mode {
+        Mode::CheckPlan => format!(
+            "Mode: CHECK MY PLAN for {stm} (the side to move).\n\
+             1. Turn the user's idea into concrete {stm} moves (use legal_moves if unsure what is possible).\n\
+             2. Call check_plan with those moves in the order the user intends, {stm}'s moves only. \
+             If the idea can be read in more than one way, check each reading.\n\
+             3. Start the answer with the verdict in one sentence (from verdict_text): is the idea \
+             right, is the move order right? Then explain why, using the lines, threats and \
+             features below and the check_plan result. If the move order is wrong, say which move \
+             comes first and what goes wrong otherwise (the continuation).\n\
+             If the user's plan is for the side not to move, say so and use opponent_threat instead.\n\
+             Be brief: at most about 250 words."
+        ),
+        Mode::Explore(c) if c == board.side_to_move() => format!(
+            "Mode: WHAT'S GOOD HERE for {stm} (the side to move).\n\
+             Group the candidates in engine_lines into 2–3 ideas (plans), e.g. \"open the d-file \
+             against the king\", naming the concrete moves and lines from the analysis that belong \
+             to each idea and how they compare (eval_text). Mention what the opponent threatens \
+             (opponent_threat) and the relevant features. Call tools only for something the \
+             analysis below does not answer. Be brief: at most about 250 words."
+        ),
+        Mode::Explore(c) => {
+            let s = side(c);
+            format!(
+                "Mode: WHAT'S GOOD HERE for {s}, who is NOT to move ({stm} moves next).\n\
+                 free_move_lines show what {s} would play with a free move (a null move). Say \
+                 clearly that this is hypothetical: these are {s}'s ideas and threats. Group them \
+                 into 2–3 ideas with their concrete moves. Then say what {stm} will actually do \
+                 (engine_lines), and whether it stops {s}'s ideas. Call tools only for something \
+                 the analysis below does not answer. Be brief: at most about 250 words."
+            )
+        }
+    }
+}
+
+/// The user turn for a mode: position context, instructions, bundle JSON and
+/// the user's words.
+pub fn message(
+    context: &str,
+    mode: Mode,
+    board: &Board,
+    bundle: &Bundle,
+    user_text: &str,
+) -> String {
+    let json = serde_json::to_string(bundle).unwrap_or_default();
+    let mut m = format!(
+        "{context}\n{}\n\nPre-computed analysis (from the engine and code, trust it):\n{json}\n",
+        instructions(mode, board)
+    );
+    if !user_text.is_empty() {
+        m.push_str(&format!("\nUser: {user_text}\n"));
+    }
+    m
+}

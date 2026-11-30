@@ -47,7 +47,12 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
   - `features.rs` static facts (no evaluation).
   - `analysis.rs` `Analyzer`: judge_move, test_line, threats (null move),
     review_game; results cached by (FEN, limit, MultiPV). These are the
-    future LLM tools — keep outputs `Serialize` and self-explanatory.
+    LLM tools — keep outputs `Serialize` and self-explanatory: every score
+    has a `*_text` twin naming the side, lines carry `material_*` balances.
+  - `plan.rs` `check_plan`: matches plan moves to the engine line by
+    `MoveKey` (piece + target square, or castling), so `Rd1` == `Rhd1`;
+    verdicts engine_agrees / right_idea_wrong_order / playable_alternative /
+    engine_disagrees.
 - `crates/trainer-llm` — LLM layer (sync, `ureq`).
   - `provider.rs` neutral `Message`/`ToolCall` types and the `Provider` trait.
   - `openai.rs` OpenAI-compatible backend (Fireworks, OpenRouter,
@@ -57,8 +62,14 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     model never writes FENs. Errors go back to the model as `{"error": …}`.
   - `session.rs` conversation + tool loop: first turn non-streamed, turns
     after tool results streamed, rounds capped, rollback on error.
+  - `modes.rs` the two coaching modes: `bundle()` pre-computes engine lines,
+    the opponent's threat, free-move lines (null move) for the side not to
+    move, and features; `message()` = context + mode instructions + bundle.
+    Mode instructions go in the user turn (not the system prompt) so all
+    modes share one conversation.
 - `crates/trainer-cli` — `chess-trainer` binary (clap). `--json` prints the
-  exact shape tools will return. `study` has `ask <text>` / `forget`.
+  exact shape tools will return. `study` has `ask <text>`, `plan <idea>`,
+  `explore [white|black] [text]`, `forget`.
 
 ## Known subtleties
 
@@ -66,21 +77,29 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
   16.Qb8+!). `judge_move` evaluates the child position and re-searches the
   parent deeper when the engine's "best" move looks >100cp worse one ply later.
   Keep that behaviour; there is a regression test for it.
+- `Score` serialises as `{"pawns": X}` / `{"mate_in": N}` and `*_text` says
+  "(+8.04 pawns)": small models given centipawns or a bare "+8.04" reported
+  "8.04 cp". Keep units in names and text.
+- `strip_move_number` only strips digits followed by a dot (`0-0` survived
+  as `-0` before); covered by a test.
 - Scores in tool output: say explicitly whose point of view (fields are named
   `eval_white`, `eval_after` = mover's POV, etc.). Don't make the LLM guess.
 
 ## Next steps (agreed direction)
 
-1. **LLM layer** in a new module/crate: tool schemas over `analysis`/`features`,
-   a tool-calling loop, conversation state per study session.
-2. **Providers** behind one trait: Anthropic, and OpenAI-compatible (Fireworks,
-   OpenRouter, llama.cpp `llama-server`). User supplies base URL, key, model.
-   Fireworks notes: usage arrives in the final stream chunk; set
-   `context_length_exceeded_behavior: "error"` (default silently truncates
-   `max_tokens`); accumulate streamed tool calls by `index` and `id`; strip
-   `reasoning_content` / `<think>`. Make tool-calling turns non-streaming,
-   stream only the final explanation.
-3. **Two modes**, each = system prompt + a pre-computed analysis bundle (top
+Done: **1. LLM layer** (`trainer-llm`: tools, tool loop, conversation per
+study session) and **2. Providers** — OpenAI-compatible only so far; the
+Anthropic backend still to do behind the same `Provider` trait. Fireworks
+notes, all implemented in `openai.rs`: usage arrives in the final stream
+chunk; set `context_length_exceeded_behavior: "error"` (default silently
+truncates `max_tokens`); accumulate streamed tool calls by `index` and `id`;
+strip `reasoning_content` / `<think>`. Tool-calling turns non-streaming,
+stream only the final explanation.
+
+3. **Two modes** — first version done (`plan`, `explore`; `modes.rs`,
+   `plan.rs`). Open: annotate lines in words ("13. Rxd7: rook takes knight
+   on d7"), since small models misread captures in SAN; tune on the
+   benchmark (step 6). Original spec: each = system prompt + a pre-computed analysis bundle (top
    lines, threats for both sides, features) so few tool calls are needed
    (important for local models):
    - "check my plan": turn the user's idea into concrete moves, test them,
@@ -90,6 +109,10 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
 4. Maia via lc0 (human-likely moves at a rating) — optional engine.
 5. Local web UI: axum + one static page using cm-chessboard (MIT), embedded.
 6. A small benchmark of positions + "I was thinking…" notes, run per backend.
+7. Saved analyses (late step, after the web UI): store each question with its
+   position, analysis bundle, tool calls and answer; review / revisit them,
+   and re-run a saved question with a different model or engine depth to
+   compare. Bundles must stay `Serialize` (and become `Deserialize`) for this.
 
 ## Style
 

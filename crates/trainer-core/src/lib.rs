@@ -12,5 +12,6 @@ pub mod engine;
 pub mod features;
 pub mod notation;
 pub mod pgn;
+pub mod plan;
 
 pub use cozy_chess::{Board, Color, Move, Piece, Square};
