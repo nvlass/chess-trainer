@@ -4,6 +4,7 @@
 //! Chess960). Everything that leaves this module uses standard notation, so
 //! callers never see that internal encoding.
 
+use crate::features;
 use cozy_chess::{util, Board, Color, GameStatus, Move, Piece};
 use thiserror::Error;
 
@@ -222,13 +223,39 @@ pub fn describe_move(board: &Board, mv: Move) -> String {
     }
     let mut after = board.clone();
     after.play(mv);
+    if after.status() == GameStatus::Won {
+        s.push_str(", checkmate");
+        return s;
+    }
+    let attacks = new_attacks(board, &after);
+    if !attacks.is_empty() {
+        s.push_str(&format!(", now attacks {}", attacks.join(" and ")));
+    }
     if !after.checkers().is_empty() {
-        s.push_str(match after.status() {
-            GameStatus::Won => ", checkmate",
-            _ => ", check",
-        });
+        s.push_str(", check");
     }
     s
+}
+
+/// Enemy pieces (not the king) the mover attacks after the move but not
+/// before it, including discovered attacks: `bishop g5 (undefended)`.
+fn new_attacks(before: &Board, after: &Board) -> Vec<String> {
+    let mover = before.side_to_move();
+    let enemy = !mover;
+    let targets = after.colors(enemy) & !after.pieces(Piece::King);
+    targets
+        .iter()
+        .filter(|&sq| {
+            !features::attackers(after, sq, mover, after.occupied()).is_empty()
+                && features::attackers(before, sq, mover, before.occupied()).is_empty()
+        })
+        .map(|sq| {
+            let p = after.piece_on(sq).expect("target is occupied");
+            let defended = !features::attackers(after, sq, enemy, after.occupied()).is_empty();
+            let note = if defended { "" } else { " (undefended)" };
+            format!("{} {sq}{note}", piece_name(p))
+        })
+        .collect()
 }
 
 /// The first [`WORDS_PLIES`] moves of a line, one entry per move:
@@ -295,10 +322,11 @@ mod tests {
         assert_eq!(
             line_in_words(&opera, &moves),
             vec![
-                "13. Rxd7: White rook d1 takes knight on d7",
+                "13. Rxd7: White rook d1 takes knight on d7, now attacks pawn a7 (undefended) \
+                 and queen e7 and rook d8",
                 "13... Rxd7: Black rook d8 takes rook on d7",
                 "14. Rd1: White rook h1 to d1",
-                "14... Qe6: Black queen e7 to e6",
+                "14... Qe6: Black queen e7 to e6, now attacks queen b3",
                 "15. Bxd7+: White bishop b5 takes rook on d7, check",
             ]
         );
@@ -317,6 +345,11 @@ mod tests {
             say("1n2k3/P7/8/8/8/8/8/4K3 w - - 0 1", "axb8=Q+"),
             "White pawn a7 takes knight on b8, promotes to queen, check"
         );
+        // Discovered attack on a8; b4 was attacked already, so not repeated.
+        assert_eq!(
+            say("q6k/8/8/8/1p6/2P5/N7/R3K3 w - - 0 1", "Nc1"),
+            "White knight a2 to c1, now attacks queen a8 (undefended)"
+        );
         // Fool's mate.
         assert_eq!(
             say(
@@ -333,7 +366,10 @@ mod tests {
         let (moves, _) = parse_line(&board, "e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7").unwrap();
         let words = line_in_words(&board, &moves);
         assert_eq!(words.len(), WORDS_PLIES);
-        assert_eq!(words[7], "4... Nf6: Black knight g8 to f6");
+        assert_eq!(
+            words[7],
+            "4... Nf6: Black knight g8 to f6, now attacks pawn e4 (undefended)"
+        );
     }
 
     #[test]

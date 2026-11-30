@@ -74,7 +74,9 @@ fn judge_reports_words_and_material_for_the_opera_sacrifice() {
     assert!(v["material_after_best_line"]["text"].is_string());
     // A small model once read 13.Rxd7 as taking the rook on d8.
     assert_eq!(
-        v["best_line_in_words"][0], "13. Rxd7: White rook d1 takes knight on d7",
+        v["best_line_in_words"][0],
+        "13. Rxd7: White rook d1 takes knight on d7, now attacks pawn a7 (undefended) \
+         and queen e7 and rook d8",
         "{v}"
     );
     assert!(v["continuation_in_words"]

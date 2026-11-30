@@ -100,9 +100,12 @@ stream only the final explanation.
 3. **Two modes** — first version done (`plan`, `explore`; `modes.rs`,
    `plan.rs`). Lines carry `*_in_words` twins (`notation::line_in_words`,
    first 8 plies: "13. Rxd7: White rook d1 takes knight on d7"); this cured
-   capture misreadings. Open: small models still invent what a move
-   *attacks* ("Qe6 threatens the bishop on g5") — a candidate tool fact
-   (attacked pieces after each move); tune on the benchmark (step 6). Original spec: each = system prompt + a pre-computed analysis bundle (top
+   capture misreadings. Each move also lists what it newly attacks
+   ("now attacks queen b3", discovered attacks included, "(undefended)"
+   marked, omitted on mate); this cured invented attacks. Open: the cheap
+   model still misattributes facts to the wrong move of a line, invents
+   material outcomes ("wins the exchange" after a queen trade) and ignores
+   the pronoun rule; tune on the benchmark (step 6). Original spec: each = system prompt + a pre-computed analysis bundle (top
    lines, threats for both sides, features) so few tool calls are needed
    (important for local models):
    - "check my plan": turn the user's idea into concrete moves, test them,
