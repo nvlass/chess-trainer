@@ -203,7 +203,13 @@ stream only the final explanation.
      x86_64/arm64 (glibc, ubuntu-22.04) and Windows x86_64, and creates a
      GitHub Release with archives (binary + LICENSE, NOTICE, README),
      checksums and shell/PowerShell installers. To release: bump
-     `workspace.package.version`, commit, `git tag vX.Y.Z && git push --tags`.
+     `workspace.package.version` to exactly the tag's version (`0.1.0-rc1`
+     for `v0.1.0-rc1`; dist refuses a mismatch — check with `dist plan
+     --tag vX.Y.Z`), commit, `git tag vX.Y.Z && git push origin vX.Y.Z`.
+     Internal path dependencies carry no `version =` (a prerelease would not
+     satisfy it). GitHub's macOS runners are flaky (DNS errors, arm64
+     capacity): use "Re-run failed jobs" in the Actions UI; the release is
+     only created once every build succeeds. v0.1.0-rc1 released this way.
      Local check: `dist plan`, `dist build --artifacts=local --target
      aarch64-apple-darwin`.
    - Open: optionally a Homebrew tap (later Scoop/winget); built-in
