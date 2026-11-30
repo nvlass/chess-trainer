@@ -113,3 +113,28 @@ Cost note: results up to the fxe5 case were estimated without prompt caching
 prompt prefixes (e.g. 5,858 of 9,441 tokens on a follow-up, billed at $0.006
 instead of $0.30 per 1M for DeepSeek), so those costs are upper bounds. Runs
 from now on record `cached_prompt_tokens` and use the cached price.
+
+### Explaining mistakes
+
+Seven `mistake <move>` cases (the FEN is the position before the move; the
+coach explains it from the facts of `mistakes.rs`), one per kind: allowed
+mate (Scholar's), hung queen, missed queen win, missed back-rank mate,
+ignored threat (Légal), positional (Opera 6...Nf6) and the
+Blackburne–Shilling 5.Nxf7. Each was checked with `review --explain` twice
+before it went in. Same day
+([results/2026-11-30-fireworks-mistakes.jsonl](results/2026-11-30-fireworks-mistakes.jsonl)):
+
+| Model | Passed (of 7) | Cost |
+|---|---|---|
+| glm-5p3-flash | 7 | $0.008 |
+| deepseek-v4p1-flash | 7 | $0.012 |
+| minimax-m3 | 7 | $0.011 |
+| nemotron-lightning-3p5-30b-a3b | 6 | $0.004 |
+
+No model called a tool: the facts were enough. Nemotron's one failure was
+the checker's: it wrote "O‑O" with a Unicode hyphen (now normalised). Read
+the answers too — the literal checks miss some errors: Nemotron called
+Black's queen on g5 a White weakness in the Blackburne–Shilling case, and
+GLM garbled a line in the positional case ("10. Bh5 11. O-O" where the
+facts had other moves).
+

@@ -303,8 +303,9 @@ stream only the final explanation.
       features before/after), coach `mode: "mistake"` explains the last
       move of the path; page button "Explain 15… Nxd7??" on ?! ? ?? moves,
       answer saved as a note. Live check (glm-5p3-flash, Opera 15…Nxd7??
-      and 9…b5?): grounded, no tool calls, ~$0.001 each. Not yet in
-      `study` or `bench`. Original spec — "Explain this mistake" on a marked move: a coach mode whose
+      and 9…b5?): grounded, no tool calls, ~$0.001 each. Bench: 7
+      `mistake <SAN>` cases (one per kind), 27/28 on four cheap models
+      (bench/README.md). Not yet in `study`. Original spec — "Explain this mistake" on a marked move: a coach mode whose
       bundle is the judgement + label (+ features before/after); the
       answer becomes a note on that move. Default marks: ? and ?? (?! is
       often too small to explain honestly).

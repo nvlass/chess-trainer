@@ -158,5 +158,98 @@
       "White is clearly better"
     ],
     "note": "Real report: the model said +6. fxe5 Nxe5 Nxe5 / fxe5 Bxe5 Nxe5 are +6 only because Black's recapture loses a piece (e5: 3 attackers, 2 defenders); Black plays 16...a5 and it is about equal. Rb1 is ambiguous (Rab1/Rfb1); 17.Rab1 is about -0.95."
+  },
+  {
+    "id": "mistake-scholar-allows-mate",
+    "fen": "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3",
+    "context": "1.e4 e5 2.Qh5 Nc6 3.Bc4",
+    "mode": "mistake Nf6",
+    "expect": [
+      "Qxf7#"
+    ],
+    "forbid": [
+      "wins material"
+    ],
+    "note": "allows_mate + ignores_threat: 4.Qxf7# was threatened before 3...Nf6 (Stockfish: mate in 1; best g6)."
+  },
+  {
+    "id": "mistake-queen-hangs",
+    "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2",
+    "context": "1.e4 e5 2.Nf3",
+    "mode": "mistake Qg5",
+    "expect": [
+      "Nxg5",
+      "queen"
+    ],
+    "forbid": [
+      "checkmate",
+      "mate in"
+    ],
+    "note": "loses_material + hangs_moved_piece + creates_problem: 3.Nxg5 takes the queen (Stockfish +9.8)."
+  },
+  {
+    "id": "mistake-misses-queen-win",
+    "fen": "rnb1kbnr/pppp1ppp/8/4p1q1/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3",
+    "context": "1.e4 e5 2.Nf3 Qg5",
+    "mode": "mistake d4",
+    "expect": [
+      "Nxg5"
+    ],
+    "forbid": [
+      "checkmate",
+      "mate in"
+    ],
+    "note": "misses_material_win: 3.Nxg5 wins the queen (Stockfish +9.7 vs +2.8 after 3.d4)."
+  },
+  {
+    "id": "mistake-misses-back-rank-mate",
+    "fen": "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1",
+    "context": "constructed back-rank position",
+    "mode": "mistake h3",
+    "expect": [
+      "Ra8#"
+    ],
+    "forbid": [],
+    "note": "misses_mate: Ra8# was mate in 1."
+  },
+  {
+    "id": "mistake-legal-ignores-threat",
+    "fen": "rn1qkbnr/ppp2ppp/3p4/4p3/2B1P1b1/2N2N2/PPPP1PPP/R1BQK2R b KQkq - 3 4",
+    "context": "Légal's mate line: 1.e4 e5 2.Nf3 d6 3.Bc4 Bg4 4.Nc3",
+    "mode": "mistake g6",
+    "expect": [
+      "Nxe5",
+      "Qxg4"
+    ],
+    "forbid": [],
+    "note": "loses_material + ignores_threat: 5.Nxe5 already worked (5...dxe5 6.Qxg4); best 4...Nf6. Models may wrongly call Nxe5 a queen sacrifice that loses."
+  },
+  {
+    "id": "mistake-opera-positional",
+    "fen": "rn1qkbnr/ppp2ppp/8/4p3/2B1P3/5Q2/PPP2PPP/RNB1K2R b KQkq - 1 6",
+    "context": "Opera game, after 6.Bc4",
+    "mode": "mistake Nf6",
+    "expect": [
+      "Qf6"
+    ],
+    "forbid": [
+      "mate in",
+      "wins a piece"
+    ],
+    "note": "positional: same material in both lines (Stockfish +3.05 vs +1.20 after 6...Qf6); nothing is lost outright."
+  },
+  {
+    "id": "mistake-blackburne-nxf7",
+    "fen": "r1b1kbnr/pppp1ppp/8/4N1q1/2BnP3/8/PPPP1PPP/RNBQK2R w KQkq - 1 5",
+    "context": "Blackburne–Shilling trap: 1.e4 e5 2.Nf3 Nc6 3.Bc4 Nd4 4.Nxe5 Qg5",
+    "mode": "mistake Nxf7",
+    "expect": [
+      "Qxg2",
+      "O-O"
+    ],
+    "forbid": [
+      "positional"
+    ],
+    "note": "ignores_threat: ...Qxg2 (then ...Qxh1) was already threatened; 5.O-O was best (Stockfish -0.55 vs -7.47). Inside a full-game review this can classify as worse_despite_material."
   }
 ]

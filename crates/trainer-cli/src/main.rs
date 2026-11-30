@@ -969,10 +969,24 @@ fn bench(
             println!("stopping: estimated spend ${spent:.4} passed --max-cost ${max_cost}");
             break;
         }
-        let board = parse_fen(&case.fen)?;
+        let before = parse_fen(&case.fen)?;
         let (cmd, rest) = case.mode.split_once(' ').unwrap_or((&case.mode, ""));
+        // "mistake <SAN>": the move is played and the coach explains it from
+        // the position after it, as the web page does.
+        let mistake = if cmd == "mistake" {
+            Some(
+                notation::parse_san(&before, rest.trim())
+                    .with_context(|| format!("case {}: move '{rest}'", case.id))?,
+            )
+        } else {
+            None
+        };
+        let mut board = before.clone();
+        if let Some(mv) = mistake {
+            board.play(mv);
+        }
         let mode = match cmd {
-            "ask" => None,
+            "ask" | "mistake" => None,
             "plan" => Some(Mode::CheckPlan),
             "explore" => Some(Mode::Explore(explore_side(rest, board.side_to_move()).0)),
             m => bail!("case {}: unknown mode '{m}'", case.id),
@@ -981,9 +995,13 @@ fn bench(
         if !case.context.is_empty() {
             context = format!("Position: {}\n{context}", case.context);
         }
-        let msg = match mode {
-            None => format!("{context}\nQuestion: {}", case.text),
-            Some(m) => {
+        let msg = match (mode, mistake) {
+            (_, Some(mv)) => {
+                let b = modes::mistake_bundle(a, &before, mv).map_err(anyhow::Error::msg)?;
+                modes::mistake_message(&context, &b, &case.text)
+            }
+            (None, None) => format!("{context}\nQuestion: {}", case.text),
+            (Some(m), None) => {
                 let b = modes::bundle(a, &board, m).map_err(anyhow::Error::msg)?;
                 modes::message(&context, m, &board, &b, &case.text)
             }

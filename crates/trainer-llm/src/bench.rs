@@ -15,7 +15,8 @@ pub struct Case {
     /// Where the position comes from, given to the model ("Opera game, after 12...Rd8").
     #[serde(default)]
     pub context: String,
-    /// `ask`, `plan`, `explore`, `explore white`, `explore black`.
+    /// `ask`, `plan`, `explore`, `explore white`, `explore black`, or
+    /// `mistake <SAN>`: explain that move, played from `fen`.
     pub mode: String,
     /// The user's words ("I was thinking…").
     #[serde(default)]
@@ -53,7 +54,13 @@ impl Checks {
 /// `answer` checked against `case`; `grounding` is every text the model was
 /// given for this question (the user turn and all tool results).
 pub fn check(case: &Case, board: &Board, answer: &str, grounding: &str, truncated: bool) -> Checks {
-    let lower = answer.to_lowercase();
+    // Models write "O‑O" with Unicode hyphens; expectations use ASCII.
+    let lower = answer
+        .replace(
+            ['\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{2212}'],
+            "-",
+        )
+        .to_lowercase();
     let has = |s: &String| lower.contains(&s.to_lowercase());
     let mut known: BTreeSet<String> = san_tokens(grounding).into_iter().collect();
     known.extend(san_tokens(&case.text));
@@ -190,6 +197,31 @@ fn pronouns(answer: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn unicode_hyphens_match_ascii_expectations() {
+        let board: Board = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+            .parse()
+            .unwrap();
+        let case = Case {
+            id: "t".into(),
+            fen: String::new(),
+            context: String::new(),
+            mode: "ask".into(),
+            text: String::new(),
+            expect: vec!["O-O".into()],
+            forbid: vec![],
+            note: String::new(),
+        };
+        let c = check(
+            &case,
+            &board,
+            "Best is 5. O\u{2011}O here.",
+            "5. O-O",
+            false,
+        );
+        assert!(c.missing.is_empty(), "{c:?}");
+    }
     use super::*;
 
     #[test]
