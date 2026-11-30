@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_stream::StreamExt;
-use trainer_core::analysis::Analyzer;
+use trainer_core::analysis::{Analyzer, Verdict};
 use trainer_core::engine::color_name;
 use trainer_core::engine::{Engine, Limit};
 use trainer_core::{board_view, notation, pgn, Board};
@@ -189,6 +189,7 @@ pub fn serve(
         .route("/api/legal", post(legal))
         .route("/api/analyse", post(analyse))
         .route("/api/coach", post(coach))
+        .route("/api/review", post(review))
         .route("/api/forget", post(forget))
         .route("/api/models", get(models))
         .route("/api/model", post(set_model))
@@ -975,6 +976,118 @@ fn context(r: &CoachReq, start: &Board, moves: &[cozy_chess::Move], board: &Boar
     out
 }
 
+#[derive(Deserialize)]
+struct ReviewReq {
+    start_fen: String,
+    /// The main line, UCI.
+    moves: Vec<String>,
+}
+
+/// NAG for a verdict: ?! = 6, ? = 2, ?? = 4.
+fn verdict_nag(v: Verdict) -> Option<u16> {
+    match v {
+        Verdict::Inaccuracy => Some(6),
+        Verdict::Mistake => Some(2),
+        Verdict::Blunder => Some(4),
+        Verdict::Best | Verdict::Good => None,
+    }
+}
+
+const REVIEW_LINE_PLIES: usize = 8;
+
+/// One reviewed move for the page: verdict, NAG, eval after it (White's
+/// view), a Lichess-style comment, and the engine's better line as plies
+/// shaped like `/api/pgn` (only when the move was an inaccuracy or worse).
+fn review_entry(board: &Board, ply: usize, j: &trainer_core::analysis::MoveJudgement) -> Value {
+    let mover = board.side_to_move();
+    let nag = verdict_nag(j.verdict);
+    let (comment, line) = match nag {
+        Some(_) if !j.best.is_empty() && j.best != j.played => {
+            let verdict = match j.verdict {
+                Verdict::Inaccuracy => "Inaccuracy",
+                Verdict::Mistake => "Mistake",
+                _ => "Blunder",
+            };
+            let mut b = board.clone();
+            let plies: Vec<pgn::Ply> = j
+                .best_line_moves
+                .iter()
+                .take(REVIEW_LINE_PLIES)
+                .map(|&m| {
+                    let p = pgn::Ply::new(&b, m);
+                    b.play(m);
+                    p
+                })
+                .collect();
+            (
+                Some(format!("{verdict}. {} was best.", j.best)),
+                line_json(board.clone(), &plies),
+            )
+        }
+        _ => (None, json!([])),
+    };
+    json!({
+        "ply": ply, "played": j.played, "verdict": j.verdict, "nag": nag,
+        "loss_pawns": j.loss_cp as f64 / 100.0,
+        "eval_white": j.eval_after.white_pov(mover),
+        "best": j.best, "comment": comment, "line": line,
+    })
+}
+
+/// Judges every main-line move, streamed as server-sent events: `move` per
+/// ply, then `done` (or `error`). The engine is locked one move at a time,
+/// so the engine panel and the coach keep working; closing the request
+/// stops the review.
+async fn review(State(app): State<Shared>, Json(r): Json<ReviewReq>) -> Response {
+    let start = match parse_fen(&r.start_fen) {
+        Ok(b) => b,
+        Err(e) => return bad(e),
+    };
+    let mut moves = Vec::new();
+    let mut b = start.clone();
+    for u in &r.moves {
+        match notation::parse_uci(&b, u) {
+            Ok(m) => {
+                moves.push(m);
+                b.play(m);
+            }
+            Err(e) => return bad(e),
+        }
+    }
+    if !app.has_engine() {
+        return bad(NO_ENGINE);
+    }
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::task::spawn_blocking(move || {
+        let total = moves.len();
+        let mut board = start;
+        for (i, &mv) in moves.iter().enumerate() {
+            if tx.is_closed() {
+                return;
+            }
+            let j = app.engine().judge_move(&board, mv);
+            match j {
+                Ok(j) => {
+                    let mut e = review_entry(&board, i + 1, &j);
+                    e["total"] = json!(total);
+                    send(&tx, "move", e);
+                }
+                Err(trainer_core::analysis::AnalysisError::GameOver) => {}
+                Err(e) => {
+                    send(&tx, "error", json!({"message": e.to_string()}));
+                    return;
+                }
+            }
+            board.play(mv);
+        }
+        send(&tx, "done", json!({"total": total}));
+    });
+    let stream = UnboundedReceiverStream::new(rx).map(Ok::<_, Infallible>);
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
+}
+
 fn send(tx: &UnboundedSender<SseEvent>, name: &str, data: Value) {
     let _ = tx.send(SseEvent::default().event(name).data(data.to_string()));
 }
@@ -1133,6 +1246,43 @@ async fn forget(State(app): State<Shared>, Json(_): Json<Value>) -> Json<Value> 
 #[cfg(test)]
 mod export_tests {
     use super::*;
+
+    #[test]
+    fn review_marks_a_blunder_with_nag_comment_and_better_line() {
+        let Some(path) = trainer_core::engine::locate_engine() else {
+            eprintln!("no UCI engine found; skipping");
+            return;
+        };
+        let mut a = Analyzer::new(Engine::start(&path).unwrap(), Limit::Depth(12));
+        // 1.e4 e5 2.Qh5 Nc6 3.Bc4: 3...Nf6?? allows 4.Qxf7#.
+        let board =
+            parse_fen("r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3").unwrap();
+        let mv = notation::parse_uci(&board, "g8f6").unwrap();
+        let j = a.judge_move(&board, mv).unwrap();
+        let e = review_entry(&board, 6, &j);
+        assert_eq!(e["nag"], json!(4), "{e}");
+        assert_eq!(
+            e["eval_white"],
+            json!({"mate_in": 1}),
+            "White's view: White mates"
+        );
+        let comment = e["comment"].as_str().unwrap();
+        assert!(
+            comment.starts_with("Blunder. ") && comment.ends_with(" was best."),
+            "{comment}"
+        );
+        let line = e["line"].as_array().unwrap();
+        assert_eq!(line[0]["san"], json!(j.best));
+        assert!(line.len() <= REVIEW_LINE_PLIES && line[0]["fen_after"].is_string());
+
+        // A good move gets no mark, comment or line.
+        let good = notation::parse_uci(&board, "g7g6").unwrap();
+        let e = review_entry(&board, 6, &a.judge_move(&board, good).unwrap());
+        assert_eq!(
+            (e["nag"].clone(), e["comment"].clone(), e["line"].clone()),
+            (json!(null), json!(null), json!([]))
+        );
+    }
 
     #[test]
     fn evals_use_whites_point_of_view_in_lichess_form() {

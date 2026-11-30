@@ -146,6 +146,16 @@ move list (the engine follows; "Back to main line" returns, "Delete move"
 prunes a try) — and use the coach panel: **Ask**, **Check my plan**,
 **What's good for White / Black?**.
 
+**Review game** (in the Moves panel) has the engine judge every move of
+the main line, like `chess-trainer review` does in the terminal: it marks
+inaccuracies, mistakes and blunders (`?!` `?` `??`), adds the evaluation
+after every move, writes "Mistake. Nf6 was best." and adds the engine's
+better line as a variation you can step into or ask the coach about. An
+evaluation graph above the moves shows how the game went (click it to jump);
+the review runs in the background, can be cancelled, and running it again
+replaces its own marks instead of adding more. Everything is saved with the
+game.
+
 **Library.** *Save* keeps the game in your library — a folder of PGN files
 in your user data folder (macOS: `~/Library/Application
 Support/chess-trainer/library/`; sub-folders are folders in the library,

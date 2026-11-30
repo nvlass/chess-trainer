@@ -118,7 +118,11 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     (`status`, `tool_call`, `tool_result`, `text`, `done`, `error`). Host
     header check + JSON-only bodies stop other sites from using the key.
     The page has no chess logic: `/api/legal` returns legal moves with SAN
-    and resulting FEN. `web/vendor/cm-chessboard` is a vendored subset
+    and resulting FEN. `/api/review` streams `move` events (verdict, NAG
+    ?! = $6 / ? = $2 / ?? = $4, `eval_white`, "Mistake. X was best.", the
+    better line as `/api/pgn`-shaped plies, 8 plies max) one engine lock per
+    move; the page merges them into the tree (re-review replaces its own
+    comment and NAG) and draws the eval graph. `web/vendor/cm-chessboard` is a vendored subset
     (see its VERSION); every served file is listed in `ASSETS`. `--json` prints the
   exact shape tools will return. `study` has `ask <text>`, `plan <idea>`,
   `explore [white|black] [text]`, `forget`.
@@ -194,15 +198,14 @@ stream only the final explanation.
    autosave after each change while a game is in the library, Library
    dialog (folders, search, open, delete to `.trash`), copy on conflict.
    A file with several games opens read-only (Save stores the current game
-   as a new one). Next, in order: (3) "Review game" in the UI (marks moves
-   ?! ? ??, evals, engine lines at mistakes as variations; saved with the
-   game) — the "deep study" loop is library + review + coach + annotate;
-   then folders as first-class (rename/move games, new folder) and an index
+   as a new one). Done (phase 3): "Review game" in the Moves panel (marks
+   ?! ? ??, evals, "X was best." comments, engine lines at mistakes as
+   variations, eval graph, cancel; saved with the game) — the "deep study"
+   loop is library + review + coach + annotate. Next: folders as first-class (rename/move games, new folder) and an index
    file if scanning gets slow; then (4) the raw material for re-runs: link each
    note to its `--llm-log` entry (bundle, tool calls, model, cost) by an id,
    and re-run a saved question with another model or depth to compare.
-   Optional later: a "full review" export (eval for every move, NAGs and the
-   engine's line at mistakes via `review_game`). Not yet checked: which
+   Not yet checked: which
    viewers draw an eval graph from `%eval` (try a saved file in Lichess
    study import and En Croissant).
 8. **Model selector and coach cost control** (next, before 7). Rule: never

@@ -68,6 +68,20 @@ main {
 #moves .mv.offmv { color: var(--off); }
 #moves .mv.offmv.cur { background: var(--off-soft); }
 #moves .var { color: var(--muted); }
+#moves .nag { font-weight: 700; }
+#moves .nag.n2, #moves .nag.n6 { color: var(--off); }
+#moves .nag.n4 { color: var(--bad); }
+#moves .nag.n1, #moves .nag.n3, #moves .nag.n5 { color: var(--accent); }
+#evalGraph { width: 100%; height: 60px; display: block; margin-bottom: 6px; cursor: pointer;
+  background: var(--code); border-radius: 4px; }
+#evalGraph[hidden] { display: none; }
+#reviewStatus { text-transform: none; letter-spacing: 0; font-weight: 400; margin-right: 6px; }
+#evalGraph .adv { fill: var(--line); }
+#evalGraph .mid { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
+#evalGraph .ln { fill: none; stroke: var(--text); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+#evalGraph .cur { stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+#evalGraph .m2, #evalGraph .m6 { fill: var(--off); }
+#evalGraph .m4 { fill: var(--bad); }
 #moves .cmt { color: var(--muted); font-size: 12px; font-style: italic; }
 #offline { display: none; margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: var(--off-soft); color: var(--off); font-size: 13px; }
 #offline button { margin-left: 8px; font-size: 12px; padding: 2px 8px; }
@@ -199,7 +213,9 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
     </div>
 
     <div class="panel">
-      <h2>Moves</h2>
+      <h2>Moves <span class="grow"></span><span class="hint" id="reviewStatus"></span>
+        <button id="btnReview" title="The engine judges every move of the main line: marks ?! ? ??, evaluations, and its better line at each mistake as a variation">Review game</button></h2>
+      <svg id="evalGraph" viewBox="0 0 1000 60" preserveAspectRatio="none" hidden></svg>
       <div id="moves"><span class="hint">No moves yet.</span></div>
     </div>
 
@@ -503,7 +519,9 @@ function renderMoves() {
     if (white || forceNum) { const s = document.createElement("span"); s.className = "num"; s.textContent = white ? `${no}.` : `${no}…`; into.append(s) }
     const m = document.createElement("span")
     m.className = "mv" + (n === S.cur ? " cur" : "") + (isMain(n) ? "" : " offmv")
-    m.textContent = n.san + (n.notes.length ? " 💬" : "")
+    m.textContent = n.san
+    for (const g of n.nags || []) if (NAG[g]) { const s = document.createElement("span"); s.className = `nag n${g}`; s.textContent = NAG[g]; m.append(s) }
+    if (n.notes.length) m.append(" 💬")
     if (n.notes.length) m.title = `${n.notes.length} coach answer${n.notes.length > 1 ? "s" : ""} here; saved with the PGN`
     m.onclick = () => { S.cur = n; refresh() }
     into.append(m, " ")
@@ -528,9 +546,101 @@ function renderMoves() {
     }
   }
   addLine(box, S.root, true)
+  renderGraph()
   if (!box.childNodes.length) box.innerHTML = '<span class="hint">No moves yet.</span>'
   box.querySelector(".cur")?.scrollIntoView({block: "nearest"})
 }
+
+const NAG = {1: "!", 2: "?", 3: "!!", 4: "??", 5: "!?", 6: "?!"}
+const mainLine = () => { const out = []; for (let p = S.root; p.children.length;) { p = p.children[0]; out.push(p) } return out }
+// Pawns from White's side, mate as ±5, clamped to ±5 for the graph.
+function evalPawns(e) {
+  if (!e) return null
+  if (e.mate_in !== undefined) return e.mate_in > 0 || Object.is(e.mate_in, 0) ? 5 : -5
+  return Math.max(-5, Math.min(5, e.pawns))
+}
+// Evaluation along the main line, with ? and ?? marked; click to go there.
+function renderGraph() {
+  const svg = $("evalGraph"), main = mainLine()
+  const pts = main.map((n, i) => [i, evalPawns(n.eval_white)]).filter(([, v]) => v !== null)
+  const hide = main.length < 2 || pts.length < Math.max(2, main.length / 2)
+  svg.toggleAttribute("hidden", hide)  // SVG elements have no .hidden property
+  if (hide) return
+  const X = i => (i + 0.5) / main.length * 1000, Y = v => 30 - v / 5 * 28
+  const line = pts.map(([i, v]) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ")
+  const area = `${X(pts[0][0]).toFixed(1)},30 ${line} ${X(pts.at(-1)[0]).toFixed(1)},30`
+  const ci = main.indexOf(S.cur)
+  let marks = ""
+  for (const [i, v] of pts) for (const g of main[i].nags) if (g === 2 || g === 4) marks += `<circle class="m${g}" cx="${X(i)}" cy="${Y(v)}" r="3.5"/>`
+  // White's advantage fills upwards from the middle: like Lichess, light = White.
+  svg.innerHTML = `<polygon class="adv" points="${area}"/><line class="mid" x1="0" y1="30" x2="1000" y2="30"/>` +
+    (ci >= 0 ? `<line class="cur" x1="${X(ci)}" y1="0" x2="${X(ci)}" y2="60"/>` : "") +
+    `<polyline class="ln" points="${line}"/>${marks}`
+}
+$("evalGraph").onclick = e => {
+  const main = mainLine(), r = $("evalGraph").getBoundingClientRect()
+  const i = Math.max(0, Math.min(main.length - 1, Math.floor((e.clientX - r.left) / r.width * main.length)))
+  S.cur = main[i]; refresh()
+}
+
+// --- review ------------------------------------------------------------------
+const REVIEW_TEXT = /(Inaccuracy|Mistake|Blunder)\. \S+ was best\.\s*/g
+// Follow `line` (plies shaped like /api/pgn) from `parent`, adding what is
+// missing; a new first move becomes a variation.
+function mergeLine(parent, line) {
+  let p = parent
+  for (const x of line) {
+    let n = p.children.find(c => c.uci === x.uci)
+    if (!n) { n = mkNode(p, x); p.children.push(n) }
+    p = n
+  }
+}
+function applyReview(n, d) {
+  n.eval_white = d.eval_white
+  const old = (n.comment || "").replace(REVIEW_TEXT, "").trim()
+  n.comment = [d.comment, old].filter(Boolean).join(" ") || null
+  if (d.nag) n.nags = [...n.nags.filter(g => !NAG[g]), d.nag]
+  else n.nags = n.nags.filter(g => g !== 2 && g !== 4 && g !== 6)
+  if (d.line.length) mergeLine(n.parent, d.line)
+}
+function reviewSummary(main) {
+  const c = {White: {6: 0, 2: 0, 4: 0}, Black: {6: 0, 2: 0, 4: 0}}
+  for (const n of main) {
+    const side = n.parent.fen_after.split(" ")[1] === "w" ? "White" : "Black"
+    for (const g of n.nags) if (g in c[side]) c[side][g]++
+  }
+  const s = side => `${side}: ${c[side][6]} ?!, ${c[side][2]} ?, ${c[side][4]} ??`
+  return `${s("White")} · ${s("Black")}`
+}
+async function reviewGame() {
+  if (S.review) { S.review.abort(); return }
+  const main = mainLine()
+  if (!main.length) { alertMsg("Review: no moves to review yet."); return }
+  const ctl = new AbortController(), root = S.root
+  S.review = ctl
+  $("btnReview").textContent = "Cancel review"
+  $("reviewStatus").textContent = `Reviewing 0/${main.length}…`
+  let changed = false
+  try {
+    const r = await fetch("/api/review", {method: "POST", headers: {"Content-Type": "application/json"}, signal: ctl.signal,
+                                          body: JSON.stringify({start_fen: S.game.start_fen, moves: main.map(n => n.uci)})})
+    if (!r.ok) { const v = await r.json().catch(() => ({})); throw new Error(v.error || `HTTP ${r.status}`) }
+    await readSse(r, (ev, d) => {
+      if (S.root !== root) { ctl.abort(); return }
+      if (ev === "move") {
+        applyReview(main[d.ply - 1], d); changed = true
+        $("reviewStatus").textContent = `Reviewing ${d.ply}/${d.total}…`
+        renderMoves(); markDirty()
+      } else if (ev === "done") $("reviewStatus").textContent = reviewSummary(main)
+      else if (ev === "error") alertMsg(`Review: ${d.message}`)
+    })
+  } catch (e) { if (e.name !== "AbortError") alertMsg(`Review: ${e.message}`) }
+  if (S.review === ctl) S.review = null
+  $("btnReview").textContent = "Review game"
+  if (S.root !== root) $("reviewStatus").textContent = ""
+  else if ($("reviewStatus").textContent.startsWith("Reviewing")) $("reviewStatus").textContent = changed ? "Review stopped; marks so far are kept." : ""
+}
+$("btnReview").onclick = reviewGame
 
 function step(d) {
   if (d < 0 && S.cur.parent) S.cur = S.cur.parent
@@ -570,6 +680,7 @@ function setGame(g) {
   attachLine(S.root, g.plies || [])
   S.cur = S.root
   S.lib = null; S.dirty = false; clearTimeout(S.saveTimer); libStatus()
+  S.review?.abort(); $("reviewStatus").textContent = ""
   $("gameTitle").textContent = S.game.title; $("gameTitle").title = S.game.title
   refresh()
 }
