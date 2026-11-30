@@ -186,6 +186,8 @@ pub fn serve(
         .route("/api/library/open", post(library_open))
         .route("/api/library/save", post(library_save))
         .route("/api/library/trash", post(library_trash))
+        .route("/api/library/move", post(library_move))
+        .route("/api/library/folder", post(library_folder))
         .route("/api/legal", post(legal))
         .route("/api/analyse", post(analyse))
         .route("/api/coach", post(coach))
@@ -774,7 +776,11 @@ fn library_root() -> Result<std::path::PathBuf, String> {
 async fn library_list() -> Response {
     blocking_json(|| {
         let root = library_root()?;
-        Ok(json!({"root": root, "entries": crate::library::list(&root)}))
+        Ok(json!({
+            "root": root,
+            "entries": crate::library::list(&root),
+            "folders": crate::library::folders(&root),
+        }))
     })
     .await
 }
@@ -824,6 +830,48 @@ async fn library_save(Json(r): Json<LibSaveReq>) -> Response {
         )
         .map_err(|e| format!("{e:#}"))?;
         Ok(json!({"id": s.id, "modified": s.modified, "copied": s.copied}))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct LibMoveReq {
+    id: String,
+    name: String,
+    #[serde(default)]
+    folder: String,
+}
+
+async fn library_move(Json(r): Json<LibMoveReq>) -> Response {
+    blocking_json(move || {
+        let root = library_root()?;
+        let id = crate::library::move_game(&root, &r.id, &r.name, &r.folder)
+            .map_err(|e| format!("{e:#}"))?;
+        Ok(json!({"id": id}))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct LibFolderReq {
+    /// `create`, `rename`, `delete`.
+    action: String,
+    folder: String,
+    #[serde(default)]
+    to: String,
+}
+
+async fn library_folder(Json(r): Json<LibFolderReq>) -> Response {
+    blocking_json(move || {
+        let root = library_root()?;
+        let res = match r.action.as_str() {
+            "create" => crate::library::create_folder(&root, &r.folder),
+            "rename" => crate::library::rename_folder(&root, &r.folder, &r.to),
+            "delete" => crate::library::delete_folder(&root, &r.folder).map(|_| String::new()),
+            a => return Err(format!("unknown folder action '{a}'")),
+        };
+        let folder = res.map_err(|e| format!("{e:#}"))?;
+        Ok(json!({"folder": folder}))
     })
     .await
 }

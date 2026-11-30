@@ -150,6 +150,27 @@ fn entry(root: &Path, path: &Path) -> Entry {
     e
 }
 
+/// Every folder under the root (hidden ones skipped), empty ones included,
+/// as ids ("Openings/Sicilian"), sorted.
+pub fn folders(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() && !e.file_name().to_string_lossy().starts_with('.') {
+                out.push(id_of(root, &p));
+                stack.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Every `.pgn` under the root (hidden folders skipped), newest first.
 pub fn list(root: &Path) -> Vec<Entry> {
     let mut out = Vec::new();
@@ -261,6 +282,82 @@ fn unique(dir: &Path, stem: &str) -> PathBuf {
         .expect("some name is free")
 }
 
+/// Rename a game and/or move it to another folder; a taken name gets a
+/// number. Returns the new id. The file's mtime is kept.
+pub fn move_game(root: &Path, id: &str, name: &str, folder: &str) -> Result<String> {
+    let from = resolve(root, id)?;
+    if !from.is_file() {
+        bail!("no such game: {id}");
+    }
+    let stem = file_stem(name);
+    let dir = root.join(folder_path(folder)?);
+    let same_place = from.parent() == Some(dir.as_path())
+        && from
+            .file_stem()
+            .map(|s| s.to_string_lossy() == stem.as_str())
+            == Some(true);
+    if same_place {
+        return Ok(id.to_string());
+    }
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let to = unique(&dir, &stem);
+    std::fs::rename(&from, &to).with_context(|| format!("moving {id}"))?;
+    Ok(id_of(root, &to))
+}
+
+/// Create a folder (and its parents). Returns its id.
+pub fn create_folder(root: &Path, folder: &str) -> Result<String> {
+    let rel = folder_path(folder)?;
+    if rel.as_os_str().is_empty() {
+        bail!("the folder needs a name");
+    }
+    std::fs::create_dir_all(root.join(&rel))?;
+    Ok(id_of(root, &root.join(rel)))
+}
+
+/// Rename or move a folder with everything in it; refuses to merge into an
+/// existing folder or to move a folder into itself.
+pub fn rename_folder(root: &Path, from: &str, to: &str) -> Result<String> {
+    let (f, t) = (folder_path(from)?, folder_path(to)?);
+    if f.as_os_str().is_empty() || t.as_os_str().is_empty() {
+        bail!("the folder needs a name");
+    }
+    if t.starts_with(&f) {
+        bail!("cannot move a folder into itself");
+    }
+    let (fp, tp) = (root.join(&f), root.join(&t));
+    if !fp.is_dir() {
+        bail!("no such folder: {from}");
+    }
+    if tp.exists() {
+        bail!("a folder named {to} already exists");
+    }
+    if let Some(parent) = tp.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(&fp, &tp).with_context(|| format!("renaming {from}"))?;
+    Ok(id_of(root, &tp))
+}
+
+/// Remove a folder; only when nothing visible is left in it (games are
+/// deleted one by one, to the trash).
+pub fn delete_folder(root: &Path, folder: &str) -> Result<()> {
+    let rel = folder_path(folder)?;
+    if rel.as_os_str().is_empty() {
+        bail!("the folder needs a name");
+    }
+    let p = root.join(rel);
+    let visible = std::fs::read_dir(&p)
+        .with_context(|| format!("no such folder: {folder}"))?
+        .flatten()
+        .any(|e| !e.file_name().to_string_lossy().starts_with('.'));
+    if visible {
+        bail!("{folder} is not empty");
+    }
+    std::fs::remove_dir_all(&p).with_context(|| format!("removing {folder}"))?;
+    Ok(())
+}
+
 pub fn read(root: &Path, id: &str) -> Result<(String, u64)> {
     let p = resolve(root, id)?;
     let text = std::fs::read_to_string(&p).with_context(|| format!("reading {id}"))?;
@@ -362,6 +459,38 @@ mod tests {
             (s3.id.as_str(), s3.copied),
             ("Openings/A - B (copy).pgn", true)
         );
+
+        // Rename and move keep the file; a taken name gets a number.
+        let moved = move_game(&root, &again.id, "Renamed", "Later/Deep").unwrap();
+        assert_eq!(moved, "Later/Deep/Renamed.pgn");
+        assert_eq!(
+            move_game(&root, &moved, "Renamed", "Later/Deep").unwrap(),
+            moved
+        );
+        save(&root, None, None, "Renamed", "", pgn).unwrap();
+        assert_eq!(
+            move_game(&root, &moved, "Renamed", "").unwrap(),
+            "Renamed 2.pgn"
+        );
+        assert!(move_game(&root, "Renamed 2.pgn", "x", "../out").is_err());
+
+        // Folders: create, rename (not into itself, not onto another), delete only when empty.
+        assert_eq!(
+            create_folder(&root, "Endgames/Rook").unwrap(),
+            "Endgames/Rook"
+        );
+        assert!(folders(&root).contains(&"Endgames/Rook".to_string()));
+        assert!(rename_folder(&root, "Endgames", "Endgames/Sub").is_err());
+        assert!(rename_folder(&root, "Endgames", "Openings").is_err());
+        assert_eq!(
+            rename_folder(&root, "Endgames", "Technique/Endgames").unwrap(),
+            "Technique/Endgames"
+        );
+        assert!(delete_folder(&root, "Openings").is_err(), "not empty");
+        assert!(delete_folder(&root, "Technique").is_err(), "holds a folder");
+        delete_folder(&root, "Technique/Endgames/Rook").unwrap();
+        assert!(!folders(&root).contains(&"Technique/Endgames/Rook".to_string()));
+        assert!(delete_folder(&root, "").is_err() && create_folder(&root, "..").is_err());
 
         trash(&root, &s.id).unwrap();
         assert!(!root.join(&s.id).exists());

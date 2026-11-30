@@ -107,7 +107,11 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     `resolve` (no `..`, no absolute paths, no hidden folders, `.pgn` only);
     `save` overwrites only if the file's mtime matches what the page opened
     (else writes "<name> (copy).pgn"); `trash` moves to `.trash/`. Web:
-    `/api/library`, `/open`, `/save` (body = export request), `/trash`.
+    `/api/library` (entries + folders, empty ones included), `/open`,
+    `/save` (body = export request), `/trash`, `/move` (rename/move a game;
+    taken names get a number), `/folder` (create; rename/move, never
+    merging into an existing folder; delete only when empty). The page
+    saves pending changes before moving the open game and follows its id.
   - `coach_log.rs` `--llm-log FILE` / `$CHESS_TRAINER_LLM_LOG`: one JSON
     line per coach exchange (study and serve): message sent incl. bundle,
     tool calls with results, answer, tokens. Ask the user for this file when
@@ -201,8 +205,9 @@ stream only the final explanation.
    as a new one). Done (phase 3): "Review game" in the Moves panel (marks
    ?! ? ??, evals, "X was best." comments, engine lines at mistakes as
    variations, eval graph, cancel; saved with the game) — the "deep study"
-   loop is library + review + coach + annotate. Next: folders as first-class (rename/move games, new folder) and an index
-   file if scanning gets slow; then (4) the raw material for re-runs: link each
+   loop is library + review + coach + annotate. Done: folder management
+   (rename/move games, new/rename/delete folders). Next: an index file if
+   scanning gets slow; then (4) the raw material for re-runs: link each
    note to its `--llm-log` entry (bundle, tool calls, model, cost) by an id,
    and re-run a saved question with another model or depth to compare.
    Not yet checked: which

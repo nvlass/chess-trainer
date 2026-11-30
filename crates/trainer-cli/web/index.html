@@ -135,6 +135,10 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
 .library { width: min(760px, calc(100vw - 32px)); }
 #libSearch { flex: 1; max-width: 360px; padding: 5px 6px; }
 #libList { max-height: 60vh; overflow-y: auto; margin-top: 8px; border-top: 1px solid var(--line); }
+#libList .folder .acts { float: right; text-transform: none; letter-spacing: 0; }
+#libList .folder .acts button { font-size: 11px; padding: 1px 6px; margin-left: 4px; }
+#libList .item .acts { display: flex; gap: 4px; }
+#askErr { color: var(--bad); min-height: 1em; }
 #libList .folder { font-size: 12px; color: var(--muted); padding: 8px 4px 2px; text-transform: uppercase; letter-spacing: .04em; }
 #libList .item { display: flex; gap: 8px; align-items: center; padding: 6px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
 #libList .item:hover { background: var(--chip); }
@@ -273,10 +277,23 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
     <div class="row" style="justify-content:space-between;margin-top:0">
       <b>Library</b>
       <input id="libSearch" placeholder="Search players, events, folders…" autocomplete="off">
+      <button type="button" id="libNewFolder">New folder</button>
     </div>
     <div id="libList"></div>
     <p class="hint" id="libRoot"></p>
     <div class="row"><button value="cancel">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="askDlg" class="settings">
+  <form method="dialog">
+    <p><b id="askTitle"></b></p>
+    <div id="askFields"></div>
+    <p class="hint" id="askErr"></p>
+    <div class="row">
+      <button value="cancel">Cancel</button>
+      <button class="primary" value="ok" id="askOk">OK</button>
+    </div>
   </form>
 </dialog>
 
@@ -785,7 +802,7 @@ $("btnSave").onclick = async () => {
   $("saveName").value = defaultName(); $("saveFolder").value = ""
   try {
     const r = await api("/api/library")
-    const folders = [...new Set(r.entries.map(e => e.folder).filter(Boolean))].sort()
+    const folders = r.folders
     $("saveFolders").innerHTML = ""
     for (const f of folders) { const o = document.createElement("option"); o.value = f; $("saveFolders").append(o) }
   } catch {}
@@ -800,47 +817,136 @@ const ago = ms => {
   return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago`
     : new Date(ms).toLocaleDateString()
 }
+// A small form in a dialog: resolves to the field values, or null on cancel.
+// `check(values)` may throw to keep the dialog open with the message.
+function askFields(title, fields, okText, check) {
+  return new Promise(resolve => {
+    $("askTitle").textContent = title; $("askOk").textContent = okText || "OK"; $("askErr").textContent = ""
+    const box = $("askFields"); box.innerHTML = ""
+    const inputs = fields.map((f, i) => {
+      const l = document.createElement("label"); l.textContent = f.label; l.htmlFor = `ask${i}`
+      const inp = document.createElement("input"); inp.id = `ask${i}`; inp.value = f.value || ""; inp.autocomplete = "off"
+      if (f.list) {
+        const dl = document.createElement("datalist"); dl.id = `askList${i}`
+        for (const v of f.list) { const o = document.createElement("option"); o.value = v; dl.append(o) }
+        inp.setAttribute("list", dl.id); box.append(dl)
+      }
+      box.append(l, inp); return inp
+    })
+    const dlg = $("askDlg")
+    const ok = async e => {
+      e.preventDefault()
+      const vals = inputs.map(i => i.value.trim())
+      try { await check?.(vals) } catch (err) { $("askErr").textContent = err.message; return }
+      done(vals)
+    }
+    const done = v => { $("askOk").removeEventListener("click", ok); dlg.removeEventListener("close", cancel); if (dlg.open) dlg.close(); resolve(v) }
+    const cancel = () => done(null)
+    $("askOk").addEventListener("click", ok); dlg.addEventListener("close", cancel)
+    dlg.showModal(); inputs[0]?.select()
+  })
+}
+// Save pending changes first, so an autosave cannot recreate the old file.
+async function flushIfOpen(test) {
+  if (S.lib && test(S.lib.id) && (S.dirty || S.saving)) {
+    clearTimeout(S.saveTimer)
+    if (S.dirty) await saveToLibrary()
+    while (S.saving) await new Promise(r => setTimeout(r, 100))
+  }
+}
+const baseName = id => id.split("/").pop().replace(/\.pgn$/, "")
+const folderOf = id => id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : ""
+
 async function renderLibrary() {
   const box = $("libList")
   let r
   try { r = await api("/api/library") } catch (e) { box.innerHTML = ""; box.textContent = e.message; return }
+  S.libFolders = r.folders
   $("libRoot").textContent = `Stored as PGN files in ${r.root} (sub-folders are folders here; files you copy in show up too).`
   const q = $("libSearch").value.trim().toLowerCase()
   const shown = r.entries.filter(e => !q || [e.id, e.white, e.black, e.event, e.date].join(" ").toLowerCase().includes(q))
   box.innerHTML = ""
-  if (!shown.length) { box.innerHTML = `<div class="empty">${r.entries.length ? "Nothing matches." : "No saved games yet. Use Save to add the current game."}</div>`; return }
+  if (!r.entries.length && !r.folders.length) { box.innerHTML = '<div class="empty">No saved games yet. Use Save to add the current game.</div>'; return }
+  if (!shown.length && q) { box.innerHTML = '<div class="empty">Nothing matches.</div>'; return }
   const byFolder = new Map()
+  if (!q) for (const f of r.folders) byFolder.set(f, [])
   for (const e of shown) { if (!byFolder.has(e.folder)) byFolder.set(e.folder, []); byFolder.get(e.folder).push(e) }
+  const btn = (text, title, fn) => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.title = title
+    b.onclick = ev => { ev.stopPropagation(); fn(b) }; return b
+  }
+  const fail = err => { $("libRoot").textContent = err.message }
   for (const f of [...byFolder.keys()].sort()) {
-    if (f || byFolder.size > 1) { const h = document.createElement("div"); h.className = "folder"; h.textContent = f || "Top level"; box.append(h) }
-    for (const e of byFolder.get(f)) {
+    const games = byFolder.get(f)
+    if (f || byFolder.size > 1) {
+      const h = document.createElement("div"); h.className = "folder"; h.textContent = f || "Top level"
+      if (f) {
+        const acts = document.createElement("span"); acts.className = "acts"
+        acts.append(btn("Rename", "Rename or move this folder with everything in it", async () => {
+          await flushIfOpen(id => id.startsWith(f + "/"))
+          const v = await askFields("Rename folder", [{label: "Folder (use / for sub-folders)", value: f}], "Rename",
+            async ([to]) => { if (to !== f) await api("/api/library/folder", {action: "rename", folder: f, to}) })
+          if (!v || v[0] === f) return
+          const to = v[0].replace(/^\/+|\/+$/g, "")
+          if (S.lib?.id.startsWith(f + "/")) { S.lib.id = to + S.lib.id.slice(f.length); libStatus() }
+          renderLibrary()
+        }))
+        const empty = !games.length && !r.folders.some(x => x.startsWith(f + "/")) && !r.entries.some(e => e.folder === f)
+        if (empty) acts.append(btn("Delete", "Remove this empty folder", async () => {
+          try { await api("/api/library/folder", {action: "delete", folder: f}); renderLibrary() } catch (e) { fail(e) }
+        }))
+        h.append(acts)
+      }
+      box.append(h)
+    }
+    if (!games.length && !r.folders.some(x => x.startsWith(f + "/"))) { const d = document.createElement("div"); d.className = "empty"; d.textContent = "Empty folder."; box.append(d) }
+    for (const e of games) {
       const it = document.createElement("div"); it.className = "item"
       const what = document.createElement("div"); what.className = "what"
       const t = document.createElement("div"); t.className = "t"
-      t.textContent = e.white && e.black ? `${e.white} – ${e.black}` : e.id.split("/").pop().replace(/\.pgn$/, "")
+      t.textContent = e.white && e.black ? `${e.white} – ${e.black}` : baseName(e.id)
       const d = document.createElement("div"); d.className = "d"
       d.textContent = e.error ? `Cannot read: ${e.error}` : [
+        e.white && e.black ? baseName(e.id) : "",
         [e.event, e.date].filter(Boolean).join(" "), e.result && e.result !== "*" ? e.result : "",
         `${Math.ceil(e.plies / 2)} moves`, e.variations ? `${e.variations} variation${e.variations > 1 ? "s" : ""}` : "",
         e.notes ? `💬 ${e.notes}` : "", e.games > 1 ? `${e.games} games` : "", ago(e.modified),
       ].filter(Boolean).join(" · ")
       what.append(t, d)
-      const del = document.createElement("button"); del.type = "button"; del.textContent = "Delete"
-      del.title = "Moves the file to the library's .trash folder"
-      del.onclick = async ev => {
-        ev.stopPropagation()
+      const acts = document.createElement("div"); acts.className = "acts"
+      acts.append(btn("Rename / move", "Change the file name or folder", async () => {
+        await flushIfOpen(id => id === e.id)
+        let moved = null
+        const v = await askFields("Rename or move", [
+          {label: "Name", value: baseName(e.id)},
+          {label: "Folder (empty = top level; a new name creates it)", value: e.folder, list: r.folders},
+        ], "Save", async ([name, folder]) => {
+          if (!name) throw new Error("The game needs a name.")
+          moved = (await api("/api/library/move", {id: e.id, name, folder})).id
+        })
+        if (!v || !moved) return
+        if (S.lib?.id === e.id) { S.lib.id = moved; libStatus() }
+        renderLibrary()
+      }))
+      const del = btn("Delete", "Moves the file to the library's .trash folder", async () => {
         if (del.dataset.armed !== "1") { del.dataset.armed = "1"; del.textContent = "Click to confirm"; return }
         try {
           await api("/api/library/trash", {id: e.id})
           if (S.lib?.id === e.id) { S.lib = null; S.dirty = true; libStatus() }
           renderLibrary()
         } catch (err) { d.textContent = err.message }
-      }
-      it.append(what, del)
+      })
+      acts.append(del)
+      it.append(what, acts)
       it.onclick = () => openFromLibrary(e.id)
       box.append(it)
     }
   }
+}
+$("libNewFolder").onclick = async () => {
+  const v = await askFields("New folder", [{label: "Name (use / for sub-folders, e.g. Openings/Sicilian)", value: ""}], "Create",
+    async ([f]) => { if (!f) throw new Error("The folder needs a name."); await api("/api/library/folder", {action: "create", folder: f}) })
+  if (v) renderLibrary()
 }
 async function openFromLibrary(id) {
   try {

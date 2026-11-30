@@ -162,7 +162,10 @@ Support/chess-trainer/library/`; sub-folders are folders in the library,
 and PGN files you copy in show up too). After the first save, every change
 (a new move or variation, a deletion, a coach answer) saves itself. *Library*
 lists your games by folder with a search box; open one to keep studying it,
-or delete it (moved to the library's `.trash` folder). If a game changed on
+rename it or move it to another folder, or delete it (moved to the library's
+`.trash` folder). *New folder* creates folders (`Openings/Sicilian` for a
+sub-folder); folders can be renamed or moved with everything in them, and
+deleted once empty. If a game changed on
 disk since you opened it, your version is saved as a copy instead of
 overwriting it.
 
