@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use trainer_core::analysis::{Analyzer, Verdict};
 use trainer_core::engine::{Engine, Limit};
 use trainer_core::{board_view, features, notation, pgn, Board};
+use trainer_llm::bench::Case as BenchCase;
 use trainer_llm::modes::{self, Mode};
 use trainer_llm::{Event, OpenAiCompatible, OpenAiConfig, Session};
 
@@ -117,6 +118,26 @@ enum Cmd {
         /// Start from a FEN instead of a game.
         #[arg(long)]
         fen: Option<String>,
+    },
+    /// Run benchmark cases against the configured model and check the answers.
+    Bench {
+        #[arg(default_value = "bench/cases.json")]
+        cases: PathBuf,
+        /// Only cases whose id contains this.
+        #[arg(long)]
+        only: Option<String>,
+        /// Append one JSON line per case (answer, tool calls, checks, cost).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// USD per 1M prompt tokens (see bench/README.md).
+        #[arg(long)]
+        price_in: Option<f64>,
+        /// USD per 1M completion tokens.
+        #[arg(long)]
+        price_out: Option<f64>,
+        /// Stop once the estimated spend passes this many USD.
+        #[arg(long, default_value_t = 0.25)]
+        max_cost: f64,
     },
 }
 
@@ -235,6 +256,33 @@ fn main() -> Result<()> {
             };
             let mut a = analyzer(&cli)?;
             study(&mut a, game, start, !cli.ascii, &cli.llm)?;
+        }
+        Cmd::Bench {
+            cases,
+            only,
+            out,
+            price_in,
+            price_out,
+            max_cost,
+        } => {
+            let prices = match (price_in, price_out) {
+                (Some(i), Some(o)) => (*i, *o),
+                _ if cli.llm.llm_url.starts_with("http://") => (0.0, 0.0),
+                _ => bail!(
+                    "give --price-in and --price-out (USD per 1M tokens) so --max-cost can \
+                     guard spending; see bench/README.md"
+                ),
+            };
+            let mut a = analyzer(&cli)?;
+            bench(
+                &mut a,
+                &cli.llm,
+                cases,
+                only.as_deref(),
+                out.as_deref(),
+                prices,
+                *max_cost,
+            )?;
         }
     }
     Ok(())
@@ -595,6 +643,146 @@ fn explore_side(rest: &str, side_to_move: cozy_chess::Color) -> (cozy_chess::Col
         "white" | "w" => (cozy_chess::Color::White, tail.trim()),
         "black" | "b" => (cozy_chess::Color::Black, tail.trim()),
         _ => (side_to_move, rest),
+    }
+}
+
+fn bench(
+    a: &mut Analyzer,
+    llm: &LlmArgs,
+    path: &std::path::Path,
+    only: Option<&str>,
+    out: Option<&std::path::Path>,
+    (price_in, price_out): (f64, f64),
+    max_cost: f64,
+) -> Result<()> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let cases: Vec<BenchCase> =
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    let mut out = match out {
+        Some(p) => Some(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(p)
+                .with_context(|| format!("opening {}", p.display()))?,
+        ),
+        None => None,
+    };
+    let model = llm.llm_model.clone().unwrap_or_default();
+    let (mut spent, mut passed, mut run) = (0.0, 0, 0);
+    for case in cases
+        .iter()
+        .filter(|c| only.is_none_or(|o| c.id.contains(o)))
+    {
+        if spent > max_cost {
+            println!("stopping: estimated spend ${spent:.4} passed --max-cost ${max_cost}");
+            break;
+        }
+        let board = parse_fen(&case.fen)?;
+        let (cmd, rest) = case.mode.split_once(' ').unwrap_or((&case.mode, ""));
+        let mode = match cmd {
+            "ask" => None,
+            "plan" => Some(Mode::CheckPlan),
+            "explore" => Some(Mode::Explore(explore_side(rest, board.side_to_move()).0)),
+            m => bail!("case {}: unknown mode '{m}'", case.id),
+        };
+        let mut context = position_context(&None, 0, false, &board);
+        if !case.context.is_empty() {
+            context = format!("Position: {}\n{context}", case.context);
+        }
+        let msg = match mode {
+            None => format!("{context}\nQuestion: {}", case.text),
+            Some(m) => {
+                let b = modes::bundle(a, &board, m).map_err(anyhow::Error::msg)?;
+                modes::message(&context, m, &board, &b, &case.text)
+            }
+        };
+        let mut s = llm.session()?;
+        let mut grounding = msg.clone();
+        let mut tool_calls = Vec::new();
+        let started = std::time::Instant::now();
+        let result = s.ask(
+            msg,
+            &mut |name, args| trainer_llm::tools::run(a, &board, name, args),
+            &mut |e| match e {
+                Event::ToolCall { name, arguments } => {
+                    tool_calls.push(serde_json::json!({"name": name, "arguments": arguments}));
+                }
+                Event::ToolResult { result, .. } => {
+                    grounding.push('\n');
+                    grounding.push_str(result);
+                }
+                Event::Text(_) => {}
+            },
+        );
+        let seconds = started.elapsed().as_secs_f64();
+        let u = s.usage;
+        let cost =
+            (u.prompt_tokens as f64 * price_in + u.completion_tokens as f64 * price_out) / 1e6;
+        spent += cost;
+        run += 1;
+        let (answer, error) = match result {
+            Ok(t) => (t, None),
+            Err(e) => (String::new(), Some(e.to_string())),
+        };
+        let truncated = s.last_finish_reason.as_deref() == Some("length");
+        let checks = trainer_llm::bench::check(case, &board, &answer, &grounding, truncated);
+        let ok = error.is_none() && checks.pass();
+        passed += ok as usize;
+        println!(
+            "{} {:<28} {:>2} tools {:>6}+{:<5} tok ${:.4} {:>5.1}s{}",
+            if ok { "PASS" } else { "FAIL" },
+            case.id,
+            tool_calls.len(),
+            u.prompt_tokens,
+            u.completion_tokens,
+            cost,
+            seconds,
+            bench_problems(&checks, error.as_deref())
+        );
+        if let Some(f) = out.as_mut() {
+            let line = serde_json::json!({
+                "id": case.id, "model": model, "url": llm.llm_url, "mode": case.mode,
+                "pass": ok, "checks": checks, "error": error, "answer": answer,
+                "tool_calls": tool_calls, "prompt_tokens": u.prompt_tokens,
+                "completion_tokens": u.completion_tokens, "cost_usd": cost, "seconds": seconds,
+            });
+            writeln!(f, "{line}")?;
+        }
+        if error.is_some() {
+            println!("stopping at the first provider error");
+            break;
+        }
+    }
+    println!("{passed}/{run} passed, estimated ${spent:.4} ({model})");
+    Ok(())
+}
+
+fn bench_problems(c: &trainer_llm::bench::Checks, error: Option<&str>) -> String {
+    let mut p = Vec::new();
+    if let Some(e) = error {
+        p.push(format!("error: {e}"));
+    }
+    if !c.missing.is_empty() {
+        p.push(format!("missing {:?}", c.missing));
+    }
+    if !c.forbidden.is_empty() {
+        p.push(format!("forbidden {:?}", c.forbidden));
+    }
+    if !c.ungrounded_moves.is_empty() {
+        p.push(format!("invented moves {:?}", c.ungrounded_moves));
+    }
+    if !c.pronouns.is_empty() {
+        p.push(format!("pronouns {:?}", c.pronouns));
+    }
+    if c.truncated {
+        p.push("cut off".into());
+    }
+    if p.is_empty() {
+        String::new()
+    } else {
+        format!("  — {}", p.join("; "))
     }
 }
 

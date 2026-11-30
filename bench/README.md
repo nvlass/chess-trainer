@@ -1,0 +1,83 @@
+# Coach benchmark
+
+`cases.json` holds positions with what a user might say ("I was thinking…")
+and literal checks on the answer. Every expected fact was verified with
+Stockfish before it went in.
+
+```sh
+set -a; source .env; set +a
+chess-trainer bench --llm-model accounts/fireworks/models/gpt-oss-120b \
+  --price-in 0.15 --price-out 0.60 --llm-max-tokens 4096 --out bench/results.jsonl
+```
+
+Each case runs in a fresh conversation. `--out` appends one JSON line per case
+(answer, tool calls, checks, tokens, cost) for reading answers afterwards.
+`--only <id-part>` runs a subset.
+
+## Spending guard
+
+`--price-in` / `--price-out` (USD per 1M tokens) are required for remote
+APIs. The run stops once the estimated spend passes `--max-cost` (default
+$0.25). A 7-case run is roughly 60k prompt + 15k completion tokens; reasoning
+models use more completion tokens.
+
+## Checks
+
+A case passes when the answer:
+
+- contains every `expect` substring and no `forbid` substring (case-insensitive);
+- mentions no **ungrounded move**: a SAN move that is neither legal in the
+  position nor present in anything the model was given (bundle, tool
+  results, the user's words) — i.e. an invented move;
+- uses no gendered pronouns for the sides;
+- was not cut off at the token limit.
+
+The checks are deliberately literal; read the answers in `--out` too.
+
+## Prices (USD per 1M tokens, fetched 2026-11-30)
+
+Fireworks (fireworks.ai/pricing, serverless standard):
+
+| Model id (`accounts/fireworks/models/…`) | Input | Output |
+|---|---|---|
+| nemotron-lightning-3p5-30b-a3b | 0.05 | 0.20 |
+| gpt-oss-120b | 0.15 | 0.60 |
+| glm-5p3-flash | 0.15 | 0.50 |
+| deepseek-v4p1-flash | 0.30 | 1.20 |
+| minimax-m3 | 0.30 | 1.20 |
+| nemotron-3-ultra-nvfp4 | 0.60 | 2.40 |
+| glm-5p3 | 1.40 | 4.40 |
+| qwen3p8-max | 2.00 | 6.00 |
+| kimi-k3p1-pro | 2.00 | 10.00 |
+| kimi-k3 | 3.00 | 15.00 |
+
+Anthropic (platform.claude.com pricing; needs the Anthropic backend, not
+yet built):
+
+| Model | Input | Output |
+|---|---|---|
+| Claude Haiku 5.5 | 0.10 | 0.50 |
+| Claude Sonnet 5.5 | 2.00 | 10.00 |
+| Claude Opus 5.5 | 4.00 | 20.00 |
+
+## Results
+
+Raw runs (one JSON line per case, with the full answer) are in `results/`.
+
+2026-11-30, Fireworks, `--llm-max-tokens 4096`
+([results/2026-11-30-fireworks.jsonl](results/2026-11-30-fireworks.jsonl)):
+
+| Model | Passed | Cost per run |
+|---|---|---|
+| deepseek-v4p1-flash | 7/7 | $0.022 |
+| minimax-m3 | 7/7 | $0.022 |
+| glm-5p3-flash | 7/7 | $0.009 |
+| nemotron-lightning-3p5-30b-a3b | 7/7 | $0.006 |
+
+The file also has two earlier `scholar-ask-threat` FAILs. Nemotron's was a false
+positive (squares like "the knight on c6" were read as pawn moves; fixed).
+GLM's was real: it invented "3...g6 4.Qxe5+ wins a pawn", where the knight on c6
+recaptures. Both cases passed when re-run. `gpt-oss-120b` is listed by the API
+but returned 404 (not deployed).
+
+All models passed everything, so these 7 cases are too easy to tell models apart.

@@ -130,7 +130,8 @@ and skip themselves when none is installed.
       in the binary. Piece set: choose one with a permissive licence.
 - [ ] PGN side variations, PGN export of annotated games
 - [ ] Release binaries per OS from CI
-- [ ] A small benchmark: positions + "I was thinking…" notes, run per backend
+- [x] A small benchmark: positions + "I was thinking…" notes, run per backend
+  (`chess-trainer bench`, see [bench/README.md](bench/README.md))
 - [ ] Saved analyses: store questions, the analysis bundle and the coach's
       answers per position; review and revisit them later, and re-run a saved
       question with a different model to compare

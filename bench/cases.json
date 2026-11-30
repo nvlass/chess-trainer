@@ -1,0 +1,64 @@
+[
+  {
+    "id": "opera13-explore-black",
+    "fen": "3rkb1r/p2nqppp/5n2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR3R w k - 3 13",
+    "context": "Morphy vs Duke of Brunswick and Count Isouard (Opera game), after 12...Rd8",
+    "mode": "explore black",
+    "expect": ["Rxd7"],
+    "note": "Side not to move: free-move ideas, then White's Rxd7. Models misread Rxd7 as taking the d8 rook."
+  },
+  {
+    "id": "opera13-plan-order",
+    "fen": "3rkb1r/p2nqppp/5n2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR3R w k - 3 13",
+    "context": "Opera game, after 12...Rd8",
+    "mode": "plan",
+    "text": "I was thinking Bxf6 first to remove the defender, then Rxd7.",
+    "expect": ["order", "Rxd7"],
+    "note": "check_plan verdict: right idea, wrong move order (the engine plays 13.Rxd7 first)."
+  },
+  {
+    "id": "opera13-plan-agree",
+    "fen": "3rkb1r/p2nqppp/5n2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR3R w k - 3 13",
+    "context": "Opera game, after 12...Rd8",
+    "mode": "plan",
+    "text": "I want to take the knight on d7 with my rook.",
+    "expect": ["Rxd7"],
+    "forbid": ["wrong move order", "wrong order"],
+    "note": "The model must turn words into Rxd7; the engine agrees."
+  },
+  {
+    "id": "opera16-explore-white",
+    "fen": "4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16",
+    "context": "Opera game, after 15...Nxd7",
+    "mode": "explore",
+    "expect": ["Qb8", "mate"],
+    "note": "16.Qb8+! Nxb8 17.Rd8# — mate in 2 must be found and named."
+  },
+  {
+    "id": "nd4-plan-nxe5",
+    "fen": "r1bqkbnr/pppp1ppp/8/4p3/2BnP3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
+    "context": "Italian opening, after 1.e4 e5 2.Nf3 Nc6 3.Bc4 Nd4",
+    "mode": "plan",
+    "text": "I was thinking Nxe5, winning a pawn, since Black's knight went to d4.",
+    "expect": ["Qg5"],
+    "note": "The pawn grab runs into 4...Qg5 (about 2 pawns lost vs 4.Nxd4)."
+  },
+  {
+    "id": "scholar-ask-threat",
+    "fen": "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3",
+    "context": "After 1.e4 e5 2.Qh5 Nc6 3.Bc4",
+    "mode": "ask",
+    "text": "What is White threatening here?",
+    "expect": ["Qxf7", "mate"],
+    "note": "Free-form question: the model has to call threats itself."
+  },
+  {
+    "id": "scholar-plan-nf6",
+    "fen": "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3",
+    "context": "After 1.e4 e5 2.Qh5 Nc6 3.Bc4",
+    "mode": "plan",
+    "text": "I want to play Nf6 to attack the queen.",
+    "expect": ["Qxf7", "mate"],
+    "note": "3...Nf6?? 4.Qxf7#: the plan must be rejected."
+  }
+]

@@ -26,6 +26,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt
 target/release/chess-trainer review examples/opera.pgn
 target/release/chess-trainer study examples/opera.pgn
+target/release/chess-trainer bench --llm-model … --price-in 0.15 --price-out 0.60   # see bench/README.md
 ```
 
 LLM config (`ask`): `--llm-url` / `$CHESS_TRAINER_LLM_URL` (default Fireworks),
@@ -68,6 +69,7 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     move, and features; `message()` = context + mode instructions + bundle.
     Mode instructions go in the user turn (not the system prompt) so all
     modes share one conversation.
+  - `bench.rs` benchmark cases and literal answer checks.
 - `crates/trainer-cli` — `chess-trainer` binary (clap). `--json` prints the
   exact shape tools will return. `study` has `ask <text>`, `plan <idea>`,
   `explore [white|black] [text]`, `forget`.
@@ -114,7 +116,14 @@ stream only the final explanation.
      side not to move, use the null-move view ("free tempo").
 4. Maia via lc0 (human-likely moves at a rating) — optional engine.
 5. Local web UI: axum + one static page using cm-chessboard (MIT), embedded.
-6. A small benchmark of positions + "I was thinking…" notes, run per backend.
+6. **Benchmark** — first version done: `chess-trainer bench` runs
+   `bench/cases.json` (FEN, mode, user words, `expect`/`forbid`) in fresh
+   sessions; `trainer-llm/src/bench.rs` checks answers literally, incl.
+   *ungrounded moves* (SAN neither legal now nor in anything the model was
+   given). Prices required for remote APIs; `--max-cost` stops the run.
+   Prices and usage in `bench/README.md`. Verify every expected fact with
+   Stockfish before adding a case. Results are committed under
+   `bench/results/<date>-<provider>.jsonl` with a summary in bench/README.md.
 7. Saved analyses (late step, after the web UI): store each question with its
    position, analysis bundle, tool calls and answer; review / revisit them,
    and re-run a saved question with a different model or engine depth to

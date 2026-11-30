@@ -1,0 +1,232 @@
+//! Benchmark cases and automatic checks of a coach answer. The checks are
+//! literal: expected / forbidden words, gendered pronouns, truncation, and
+//! "ungrounded" moves (SAN in the answer that is neither legal now nor
+//! anywhere in the analysis the model was given — i.e. invented).
+
+use cozy_chess::Board;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use trainer_core::notation;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Case {
+    pub id: String,
+    pub fen: String,
+    /// Where the position comes from, given to the model ("Opera game, after 12...Rd8").
+    #[serde(default)]
+    pub context: String,
+    /// `ask`, `plan`, `explore`, `explore white`, `explore black`.
+    pub mode: String,
+    /// The user's words ("I was thinking…").
+    #[serde(default)]
+    pub text: String,
+    /// Case-insensitive substrings the answer must contain.
+    #[serde(default)]
+    pub expect: Vec<String>,
+    /// Case-insensitive substrings the answer must not contain.
+    #[serde(default)]
+    pub forbid: Vec<String>,
+    /// Why the case exists; not shown to the model.
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Checks {
+    pub missing: Vec<String>,
+    pub forbidden: Vec<String>,
+    pub ungrounded_moves: Vec<String>,
+    pub pronouns: Vec<String>,
+    pub truncated: bool,
+}
+
+impl Checks {
+    pub fn pass(&self) -> bool {
+        self.missing.is_empty()
+            && self.forbidden.is_empty()
+            && self.ungrounded_moves.is_empty()
+            && self.pronouns.is_empty()
+            && !self.truncated
+    }
+}
+
+/// `answer` checked against `case`; `grounding` is every text the model was
+/// given for this question (the user turn and all tool results).
+pub fn check(case: &Case, board: &Board, answer: &str, grounding: &str, truncated: bool) -> Checks {
+    let lower = answer.to_lowercase();
+    let has = |s: &String| lower.contains(&s.to_lowercase());
+    let mut known: BTreeSet<String> = san_tokens(grounding).into_iter().collect();
+    known.extend(san_tokens(&case.text));
+    for mv in notation::legal_moves(board) {
+        known.insert(normalize(&notation::san(board, mv)));
+    }
+    let ungrounded: BTreeSet<String> = san_tokens_after(answer)
+        .into_iter()
+        .filter(|(prev, m)| !known.contains(m) && !names_a_square(board, prev, m))
+        .map(|(_, m)| m)
+        .collect();
+    Checks {
+        missing: case.expect.iter().filter(|s| !has(s)).cloned().collect(),
+        forbidden: case.forbid.iter().filter(|s| has(s)).cloned().collect(),
+        ungrounded_moves: ungrounded.into_iter().collect(),
+        pronouns: pronouns(answer),
+        truncated,
+    }
+}
+
+fn normalize(san: &str) -> String {
+    san.trim_end_matches(['+', '#', '!', '?']).replace('0', "O")
+}
+
+fn is_file(c: u8) -> bool {
+    (b'a'..=b'h').contains(&c)
+}
+fn is_rank(c: u8) -> bool {
+    (b'1'..=b'8').contains(&c)
+}
+
+/// Whether `t` (already without `+#!?`) has the shape of a SAN move.
+fn looks_like_san(t: &str) -> bool {
+    if t == "O-O" || t == "O-O-O" {
+        return true;
+    }
+    let (body, promo) = match t.split_once('=') {
+        Some((b, p)) => (b, Some(p)),
+        None => (t, None),
+    };
+    if promo.is_some_and(|p| !matches!(p, "Q" | "R" | "B" | "N")) {
+        return false;
+    }
+    let b = body.as_bytes();
+    let n = b.len();
+    if n < 2 || !is_file(b[n - 2]) || !is_rank(b[n - 1]) {
+        return false;
+    }
+    let head = &b[..n - 2];
+    match head.first() {
+        // Pawn: e4, exd5.
+        None => true,
+        Some(&c) if is_file(c) => head.len() == 2 && head[1] == b'x',
+        // Piece: Nf3, Nbd2, R1e1, Qh4xe1, Rxd7.
+        Some(b'K' | b'Q' | b'R' | b'B' | b'N') => {
+            let mut rest = &head[1..];
+            if let Some((&b'x', r)) = rest.split_last() {
+                rest = r;
+            }
+            match rest {
+                [] => true,
+                [c] => is_file(*c) || is_rank(*c),
+                [f, r] => is_file(*f) && is_rank(*r),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// A bare square like `c6` is a pawn move in SAN, but in prose it usually
+/// names a square: "the knight on c6". Treat it as a square when a piece
+/// stands there or the word before it is a preposition.
+fn names_a_square(board: &Board, prev: &str, token: &str) -> bool {
+    if token.len() != 2 {
+        return false;
+    }
+    let occupied = token
+        .parse::<cozy_chess::Square>()
+        .is_ok_and(|sq| board.occupied().has(sq));
+    let preposition = matches!(
+        prev.to_lowercase().as_str(),
+        "on" | "to"
+            | "from"
+            | "at"
+            | "of"
+            | "via"
+            | "into"
+            | "onto"
+            | "towards"
+            | "toward"
+            | "square"
+            | "against"
+            | "the"
+    );
+    occupied || preposition
+}
+
+/// SAN-shaped tokens in free text, normalised (no `+#!?`, `0-0` → `O-O`).
+/// Tolerates markdown, move numbers (`13.Rxd7`, `13…Qe6`) and the
+/// non-breaking hyphens models like to write in `O‑O`.
+pub fn san_tokens(text: &str) -> Vec<String> {
+    san_tokens_after(text).into_iter().map(|(_, t)| t).collect()
+}
+
+/// Like [`san_tokens`], each with the word just before it.
+fn san_tokens_after(text: &str) -> Vec<(String, String)> {
+    let text = text.replace(['\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}'], "-");
+    let mut prev = String::new();
+    let mut out = Vec::new();
+    for t in
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '=' | '+' | '#')))
+    {
+        if t.is_empty() {
+            continue;
+        }
+        let n = normalize(t.trim_matches('-'));
+        if looks_like_san(&n) {
+            out.push((prev.clone(), n));
+        }
+        prev = t.to_string();
+    }
+    out
+}
+
+fn pronouns(answer: &str) -> Vec<String> {
+    let words: BTreeSet<String> = answer
+        .split(|c: char| !c.is_alphabetic())
+        .map(str::to_lowercase)
+        .filter(|w| matches!(w.as_str(), "he" | "she" | "him" | "her" | "his" | "hers"))
+        .collect();
+    words.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn san_tokens_from_model_prose() {
+        let t = "**13. Rxd7!** wins; after 13…Qe6 14.Qxe6+ fxe6 and O‑O, \
+                 the e-file opens. Nbd2, R1e1, e8=Q# and exd5 too. Not: Be, h, a1-file, 2.5";
+        assert_eq!(
+            san_tokens(t),
+            vec!["Rxd7", "Qe6", "Qxe6", "fxe6", "O-O", "Nbd2", "R1e1", "e8=Q", "exd5"]
+        );
+    }
+
+    #[test]
+    fn checks_flag_invented_moves_pronouns_and_words() {
+        // Scholar's setup, Black to move: 3...Nf6?? allows Qxf7#.
+        let b: Board = "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"
+            .parse()
+            .unwrap();
+        let case = Case {
+            id: "t".into(),
+            fen: b.to_string(),
+            context: String::new(),
+            mode: "plan".into(),
+            text: "I want Nf6".into(),
+            expect: vec!["Qxf7".into(), "mate".into()],
+            forbid: vec!["good move".into()],
+            note: String::new(),
+        };
+        let grounding = r#"{"continuation":"4. Qxf7#"}"#;
+        let answer = "After Nf6 he plays Qxf7# — mate. Better is g6, then Bb5 and Qd4. \
+                      The knight on c6 and the king e8 are squares, not moves; so is to d5.";
+        let c = check(&case, &b, answer, grounding, false);
+        // Nf6, g6: legal now. Qxf7: in the analysis. Bb5 (Black has no such
+        // bishop move now) and Qd4 are neither.
+        assert_eq!(c.ungrounded_moves, vec!["Bb5", "Qd4"]);
+        assert_eq!(c.pronouns, vec!["he"]);
+        assert!(c.missing.is_empty() && c.forbidden.is_empty());
+        assert!(!c.pass());
+    }
+}

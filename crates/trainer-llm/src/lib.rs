@@ -2,6 +2,7 @@
 //! and the tool-calling loop. The model only interprets the user's intent and
 //! narrates tool results; it never calculates chess itself.
 
+pub mod bench;
 pub mod modes;
 pub mod openai;
 pub mod provider;
