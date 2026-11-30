@@ -36,6 +36,47 @@ impl OpenAiConfig {
     }
 }
 
+/// `GET {base_url}/models`: the model ids a server offers. Used to test a
+/// connection and to find local servers (llama.cpp, Ollama, LM Studio all
+/// answer it).
+pub fn list_models(
+    base_url: &str,
+    api_key: Option<&str>,
+    timeout: Duration,
+) -> Result<Vec<String>, LlmError> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .build()
+        .into();
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let mut req = agent.get(&url).header("Accept", "application/json");
+    if let Some(k) = api_key {
+        req = req.header("Authorization", format!("Bearer {k}"));
+    }
+    let mut resp = req.call().map_err(|e| LlmError::Http(e.to_string()))?;
+    let status = resp.status().as_u16();
+    let body = resp.body_mut().read_to_string().unwrap_or_default();
+    if status >= 400 {
+        return Err(LlmError::Status {
+            status,
+            body: truncate(&body, 500),
+        });
+    }
+    parse_model_list(&body)
+}
+
+fn parse_model_list(body: &str) -> Result<Vec<String>, LlmError> {
+    let v: Value = serde_json::from_str(body).map_err(|e| LlmError::Parse(e.to_string()))?;
+    let data = v["data"]
+        .as_array()
+        .ok_or_else(|| LlmError::Parse("no \"data\" list in the /models reply".into()))?;
+    Ok(data
+        .iter()
+        .filter_map(|m| m["id"].as_str().map(str::to_string))
+        .collect())
+}
+
 pub struct OpenAiCompatible {
     cfg: OpenAiConfig,
     agent: ureq::Agent,
@@ -462,6 +503,15 @@ impl ThinkFilter {
 mod tests {
     use super::*;
     use crate::provider::ToolSpec;
+
+    #[test]
+    fn model_lists_parse_the_openai_shape() {
+        // llama-server and Ollama both answer in this shape.
+        let body =
+            r#"{"object":"list","data":[{"id":"qwen3-8b","object":"model"},{"id":"gemma"}]}"#;
+        assert_eq!(parse_model_list(body).unwrap(), vec!["qwen3-8b", "gemma"]);
+        assert!(parse_model_list(r#"{"models":[]}"#).is_err());
+    }
 
     fn filter_all(chunks: &[&str]) -> String {
         let mut f = ThinkFilter::default();

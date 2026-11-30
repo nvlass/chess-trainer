@@ -109,6 +109,16 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
 .credits p { margin: 0 0 10px; font-size: 14px; }
 .credits a { color: var(--accent); }
 .hint { color: var(--muted); font-size: 12px; }
+.settings { width: min(560px, calc(100vw - 32px)); }
+.settings label { display: block; font-size: 13px; margin: 10px 0 3px; color: var(--muted); }
+.settings input, .settings select { width: 100%; padding: 5px 6px; box-sizing: border-box; }
+.settings .keyrow { display: flex; gap: 6px; }
+.settings .keyrow input { flex: 1; }
+.settings .found { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.settings .found button { text-align: left; }
+#setStatus { min-height: 1.2em; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
+#setStatus.ok { color: var(--accent); }
+#setStatus.err { color: var(--bad); }
 </style>
 </head>
 <body>
@@ -121,6 +131,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
   <span id="gameTitle"></span>
   <span class="grow"></span>
   <span class="hint" id="info"></span>
+  <button id="btnSettings" title="LLM provider, API key and model">Settings</button>
 </header>
 
 <main>
@@ -199,6 +210,39 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
     <div class="row">
       <button value="cancel">Cancel</button>
       <button class="primary" value="ok">Set</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settingsDlg" class="settings">
+  <form method="dialog" id="settingsForm">
+    <p><b>Coach settings</b></p>
+    <label for="setProv">Provider</label>
+    <select id="setProv"></select>
+    <label for="setUrl">API URL</label>
+    <input id="setUrl" placeholder="http://127.0.0.1:8080/v1" autocomplete="off">
+    <div id="setKeyBox">
+      <label for="setKey">API key</label>
+      <div class="keyrow">
+        <input id="setKey" type="password" autocomplete="off" placeholder="paste a key">
+        <button type="button" id="setKeyClear">Remove saved key</button>
+      </div>
+      <div class="hint" id="setKeyHint"></div>
+    </div>
+    <label for="setModel">Model</label>
+    <input id="setModel" list="setModels" placeholder="model id" autocomplete="off">
+    <datalist id="setModels"></datalist>
+    <div class="hint" id="setModelHint"></div>
+    <div class="row" style="justify-content:flex-start">
+      <button type="button" id="setDetect">Find local servers</button>
+      <button type="button" id="setTest">Test connection</button>
+    </div>
+    <div class="found" id="setFound"></div>
+    <div id="setStatus"></div>
+    <p class="hint" id="setPath"></p>
+    <div class="row">
+      <button value="cancel">Cancel</button>
+      <button class="primary" type="button" id="setSave">Save &amp; use</button>
     </div>
   </form>
 </dialog>
@@ -530,10 +574,23 @@ async function loadModels() {
     if (p.id === r.current) { o.selected = true; found = true }
     sel.append(o)
   }
+  const local = r.provider === "local"
+  for (const id of r.available) {
+    const o = document.createElement("option"); o.value = id
+    o.textContent = id.split("/").pop() + (local ? " — local, free" : "")
+    o.dataset.note = `${r.provider_label}.`
+    if (id === r.current) { o.selected = true; found = true }
+    sel.append(o)
+  }
   if (r.current && !found) {
     const o = document.createElement("option"); o.value = r.current; o.selected = true
-    o.textContent = `${r.current.split("/").pop()} — ${price(r.current_prices)}`; o.dataset.note = "Custom model."
+    o.textContent = `${r.current.split("/").pop()} — ${local ? "local, free" : price(r.current_prices)}`
+    o.dataset.note = `${r.provider_label}.`
     sel.append(o)
+  }
+  if (!r.current) {
+    const o = document.createElement("option"); o.value = ""; o.selected = true; o.disabled = true
+    o.textContent = "No model chosen: open Settings"; sel.prepend(o)
   }
   const c = document.createElement("option"); c.value = "__custom"; c.textContent = "Custom model id…"; sel.append(c)
   $("modelNote").textContent = noteFor(sel)
@@ -551,6 +608,86 @@ $("modelSel").onchange = e => {
 $("modelCustomOk").onclick = () => {
   const id = $("modelCustom").value.trim(); if (!id) return
   $("modelCustom").hidden = $("modelCustomOk").hidden = true; setModel(id)
+}
+
+// --- settings --------------------------------------------------------------------
+const SET = {data: null}
+function setStatus(text, cls) { $("setStatus").textContent = text; $("setStatus").className = cls || "" }
+function showProvider(id) {
+  const p = SET.data.providers.find(p => p.id === id)
+  $("setProv").value = id
+  $("setUrl").value = p.url || p.default_url
+  $("setUrl").readOnly = !p.url_editable
+  $("setUrl").placeholder = p.default_url || "https://…/v1"
+  $("setKey").value = ""; SET.clearKey = false
+  $("setKeyBox").hidden = !p.needs_key && !p.url_editable || id === "local"
+  const k = p.key
+  $("setKeyHint").textContent =
+    k.source && k.source !== "saved" ? `Using ${k.source} from the environment (${k.hint}); it takes precedence over a saved key.`
+    : k.set ? `A key is saved (${k.hint}). Leave empty to keep it.`
+    : p.needs_key ? `Required.${p.key_env ? ` Or set ${p.key_env} in the environment.` : ""}` : "Optional."
+  $("setKeyClear").hidden = !(k.set && k.source === "saved")
+  $("setModel").value = p.model || (id === SET.data.active ? SET.data.active_model || "" : "")
+  $("setModelHint").textContent = id === "fireworks" ? "Presets are listed in the coach panel; any Fireworks model id works." : ""
+  $("setModels").innerHTML = ""
+  setStatus("")
+}
+function fillModels(models) {
+  $("setModels").innerHTML = ""
+  for (const m of models) { const o = document.createElement("option"); o.value = m; $("setModels").append(o) }
+  if (!$("setModel").value && models.length) $("setModel").value = models[0]
+}
+function settingsBody() {
+  return {provider: $("setProv").value, url: $("setUrl").value, key: $("setKey").value,
+          clear_key: SET.clearKey, model: $("setModel").value}
+}
+$("btnSettings").onclick = async () => {
+  try {
+    SET.data = await api("/api/settings")
+    $("setProv").innerHTML = ""
+    for (const p of SET.data.providers) {
+      const o = document.createElement("option"); o.value = p.id; o.textContent = p.label; $("setProv").append(o)
+    }
+    showProvider(SET.data.active || "fireworks")
+    $("setFound").innerHTML = ""
+    $("setPath").textContent = (SET.data.path ? `Saved in ${SET.data.path} (readable only by you). ` : "") +
+      (SET.data.from_flags ? "The server was started with --llm-url; saving here switches away from it." : "")
+    $("settingsDlg").showModal()
+  } catch (e) { alertMsg(`Settings: ${e.message}`) }
+}
+$("setProv").onchange = e => showProvider(e.target.value)
+$("setKeyClear").onclick = () => { SET.clearKey = true; $("setKeyHint").textContent = "The saved key will be removed when you save."; $("setKeyClear").hidden = true }
+$("setTest").onclick = async () => {
+  setStatus("Testing…")
+  try {
+    const r = await api("/api/settings/test", settingsBody())
+    fillModels(r.models)
+    setStatus(`Connected: ${r.count} model${r.count === 1 ? "" : "s"} available (suggested in the Model field).`, "ok")
+  } catch (e) { setStatus(e.message, "err") }
+}
+$("setDetect").onclick = async () => {
+  setStatus("Looking for llama.cpp (:8080), Ollama (:11434), LM Studio (:1234)…")
+  $("setFound").innerHTML = ""
+  try {
+    const r = await api("/api/settings/detect")
+    if (!r.servers.length) { setStatus("No local server found. Start llama-server, Ollama or LM Studio, then try again.", "err"); return }
+    setStatus(`Found ${r.servers.length}. Pick one:`, "ok")
+    for (const s of r.servers) {
+      const b = document.createElement("button"); b.type = "button"
+      b.textContent = `${s.name} at ${s.url} — ${s.models.length ? s.models.slice(0, 3).join(", ") + (s.models.length > 3 ? ", …" : "") : "no models loaded"}`
+      b.onclick = () => { showProvider("local"); $("setUrl").value = s.url; fillModels(s.models); setStatus(`${s.name} selected; choose the model, then save.`, "ok") }
+      $("setFound").append(b)
+    }
+  } catch (e) { setStatus(e.message, "err") }
+}
+$("setSave").onclick = async () => {
+  setStatus("Saving…")
+  try {
+    const r = await api("/api/settings", settingsBody())
+    $("settingsDlg").close()
+    await loadModels()
+    if (r.warning) alertMsg(`Settings saved, but the coach cannot start yet: ${r.warning}`)
+  } catch (e) { setStatus(e.message, "err") }
 }
 
 function moveLabel() {

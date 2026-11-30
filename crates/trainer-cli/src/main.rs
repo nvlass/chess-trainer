@@ -1,8 +1,10 @@
 mod coach_log;
+mod settings;
 mod web;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
+use settings::{Endpoint, Settings};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use trainer_core::analysis::{Analyzer, Verdict};
@@ -45,13 +47,9 @@ struct Cli {
 #[derive(clap::Args, Clone)]
 struct LlmArgs {
     /// Base URL of an OpenAI-compatible API (without /chat/completions).
-    #[arg(
-        long,
-        global = true,
-        env = "CHESS_TRAINER_LLM_URL",
-        default_value = "https://api.fireworks.ai/inference/v1"
-    )]
-    llm_url: String,
+    /// Default: the provider chosen in Settings, else Fireworks.
+    #[arg(long, global = true, env = "CHESS_TRAINER_LLM_URL")]
+    llm_url: Option<String>,
     /// Model id, e.g. accounts/fireworks/models/<name>. Default: the first
     /// preset (see `chess-trainer models`) when using Fireworks.
     #[arg(long, global = true, env = "CHESS_TRAINER_LLM_MODEL")]
@@ -93,51 +91,113 @@ struct LlmArgs {
     /// Show tool calls and results while the coach works.
     #[arg(long, global = true)]
     llm_verbose: bool,
+    #[arg(skip)]
+    resolved: std::sync::OnceLock<Endpoint>,
+}
+
+fn env_var(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
 impl LlmArgs {
-    /// The key comes from the environment only, never a flag (shell history).
-    fn api_key(&self) -> Option<String> {
-        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-        get("CHESS_TRAINER_LLM_KEY").or_else(|| {
-            if self.llm_url.contains("fireworks.ai") {
-                get("FIREWORKS_KEY")
-            } else {
-                None
+    /// Flags and environment first, then the saved settings; with nothing
+    /// configured at all, a local server (llama.cpp, Ollama, LM Studio) if
+    /// one is running. Keys come from the environment or the settings file,
+    /// never from a flag (shell history).
+    fn resolve(&self, saved: &Settings) -> Endpoint {
+        let mut ep = match &self.llm_url {
+            Some(url) => {
+                let provider = settings::kind_for_url(url);
+                let mut ep = saved.endpoint(provider, &env_var);
+                // A saved key and model belong to the saved URL.
+                if ep.url.trim_end_matches('/') != url.trim_end_matches('/') {
+                    ep.key = None;
+                    ep.key_source = None;
+                    ep.model = None;
+                }
+                ep.url = url.clone();
+                if let Some(k) = env_var("CHESS_TRAINER_LLM_KEY") {
+                    ep.key = Some(k);
+                    ep.key_source = Some("CHESS_TRAINER_LLM_KEY".into());
+                }
+                ep
             }
+            None => {
+                let mut ep =
+                    saved.endpoint(saved.provider.as_deref().unwrap_or("fireworks"), &env_var);
+                if saved.provider.is_none() && ep.key.is_none() {
+                    let found = settings::detect_local(std::time::Duration::from_millis(600));
+                    if let Some(d) = found.into_iter().find(|d| !d.models.is_empty()) {
+                        eprintln!(
+                            "(no LLM provider configured: using the {} server at {})",
+                            d.name, d.url
+                        );
+                        ep = Endpoint {
+                            provider: "local".into(),
+                            url: d.url,
+                            model: d.models.into_iter().next(),
+                            ..Endpoint::default()
+                        };
+                    }
+                }
+                ep
+            }
+        };
+        if let Some(m) = &self.llm_model {
+            ep.model = Some(m.clone());
+        }
+        if ep.model.is_none() && ep.provider == "fireworks" {
+            ep.model = trainer_llm::models::presets().first().map(|p| p.id.clone());
+        }
+        ep
+    }
+
+    /// Resolved once per run.
+    fn active(&self) -> &Endpoint {
+        self.resolved
+            .get_or_init(|| self.resolve(&settings::load()))
+    }
+
+    fn model(&self) -> Result<String> {
+        self.active().model.clone().ok_or_else(|| {
+            anyhow::anyhow!(
+                "no model chosen: pick one in Settings (chess-trainer serve), or set --llm-model"
+            )
         })
     }
 
-    /// The configured model, or the first preset when talking to Fireworks.
-    fn model(&self) -> Result<String> {
-        match &self.llm_model {
-            Some(m) => Ok(m.clone()),
-            None if self.llm_url.contains("fireworks.ai") => Ok(trainer_llm::models::presets()
-                .first()
-                .map(|p| p.id.clone())
-                .unwrap_or_default()),
-            None => bail!("set --llm-model or CHESS_TRAINER_LLM_MODEL"),
-        }
-    }
-
-    /// Flags first, then the model's preset.
-    fn prices_for(&self, model: &str) -> Option<Prices> {
+    /// Flags first; local servers are free; then the model's preset.
+    fn prices_for(&self, ep: &Endpoint, model: &str) -> Option<Prices> {
         match (self.llm_price_in, self.llm_price_out) {
             (Some(input), Some(output)) => Some(Prices {
                 input,
                 cached_input: self.llm_price_cached,
                 output,
             }),
+            _ if ep.provider == "local" => Some(Prices::default()),
             _ => trainer_llm::models::preset(model).map(|p| p.prices),
         }
     }
 
-    fn provider_for(&self, model: &str) -> Result<Box<dyn Provider>> {
-        let key = self.api_key();
-        if key.is_none() && !self.llm_url.starts_with("http://") {
-            bail!("no API key: set CHESS_TRAINER_LLM_KEY (or FIREWORKS_KEY for Fireworks)");
+    /// Prices of the active endpoint and model.
+    fn prices(&self) -> Option<Prices> {
+        let m = self.model().ok()?;
+        self.prices_for(self.active(), &m)
+    }
+
+    fn provider_for(&self, ep: &Endpoint, model: &str) -> Result<Box<dyn Provider>> {
+        let kind = settings::kind(&ep.provider);
+        let label = kind.map_or("this provider", |k| k.label);
+        if ep.url.is_empty() {
+            bail!("no URL for {label}: set it in Settings (chess-trainer serve) or with --llm-url");
         }
-        let mut cfg = OpenAiConfig::new(&self.llm_url, key, model);
+        if ep.key.is_none() && kind.is_some_and(|k| k.needs_key) {
+            let var = kind
+                .and_then(|k| k.key_env)
+                .unwrap_or("CHESS_TRAINER_LLM_KEY");
+            bail!("no API key for {label}: add it in Settings (chess-trainer serve), or set {var}");
+        }
+        let mut cfg = OpenAiConfig::new(&ep.url, ep.key.clone(), model);
         cfg.max_tokens = self
             .llm_max_tokens
             .or_else(|| trainer_llm::models::preset(model).map(|p| p.max_tokens))
@@ -145,15 +205,15 @@ impl LlmArgs {
         Ok(Box::new(OpenAiCompatible::new(cfg)))
     }
 
-    fn session_for(&self, model: &str) -> Result<Session> {
-        let mut s = Session::new(self.provider_for(model)?, trainer_llm::tools::specs());
+    fn session_for(&self, ep: &Endpoint, model: &str) -> Result<Session> {
+        let mut s = Session::new(self.provider_for(ep, model)?, trainer_llm::tools::specs());
         s.max_tool_rounds = self.llm_max_tool_rounds;
         s.max_tool_calls = self.llm_max_tool_calls;
         Ok(s)
     }
 
     fn session(&self) -> Result<Session> {
-        self.session_for(&self.model()?)
+        self.session_for(self.active(), &self.model()?)
     }
 }
 
@@ -365,9 +425,9 @@ fn main() -> Result<()> {
                     cached_input: None,
                     output: *o,
                 },
-                _ => match cli.llm.prices_for(&model) {
+                _ => match cli.llm.prices_for(cli.llm.active(), &model) {
                     Some(p) => p,
-                    None if cli.llm.llm_url.starts_with("http://") => Prices::default(),
+                    None if settings::is_local(&cli.llm.active().url) => Prices::default(),
                     None => bail!(
                         "no preset prices for {model}: give --price-in and --price-out (USD \
                          per 1M tokens) so --max-cost can guard spending; see bench/README.md"
@@ -853,7 +913,7 @@ fn bench(
         );
         if let Some(f) = out.as_mut() {
             let line = serde_json::json!({
-                "id": case.id, "model": model, "url": llm.llm_url, "mode": case.mode,
+                "id": case.id, "model": model, "url": llm.active().url, "mode": case.mode,
                 "pass": ok, "checks": checks, "error": error, "answer": answer,
                 "tool_calls": tool_calls, "prompt_tokens": u.prompt_tokens,
                 "completion_tokens": u.completion_tokens,
@@ -935,7 +995,7 @@ fn ask(
         },
     );
     if let Some(path) = &llm.llm_log {
-        let prices = llm.model().ok().and_then(|m| llm.prices_for(&m));
+        let prices = llm.prices();
         if let Err(e) = rec.finish(path, s, before, prices, &result) {
             eprintln!("(could not write the coach log: {e:#})");
         }
@@ -953,7 +1013,7 @@ fn ask(
     }
     let u = s.usage.since(before);
     if u.prompt_tokens > 0 {
-        let prices = llm.model().ok().and_then(|m| llm.prices_for(&m));
+        let prices = llm.prices();
         println!("  ({})", coach_log::usage_text(u, prices));
     }
     Ok(())

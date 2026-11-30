@@ -3,7 +3,8 @@
 //! 127.0.0.1; the Host check (DNS rebinding) and JSON-only bodies (CORS
 //! preflight) keep other websites from driving the coach on the user's key.
 
-use crate::LlmArgs;
+use crate::settings::{self, Endpoint, PROVIDERS};
+use crate::{env_var, LlmArgs};
 use anyhow::Result;
 use axum::extract::{Path, Request, State};
 use axum::http::{header, StatusCode};
@@ -30,8 +31,9 @@ struct App {
     coach: Mutex<Option<Session>>,
     llm: LlmArgs,
     engine_name: String,
-    /// Model for the next question; switching keeps the conversation.
-    model: Mutex<String>,
+    /// Provider and model for the next question; switching keeps the
+    /// conversation. Lock order: `coach` before `ep`.
+    ep: Mutex<Endpoint>,
     /// Estimated spend since the server started (USD), and whether some
     /// exchange had no known price.
     spent: Mutex<(f64, bool)>,
@@ -100,7 +102,7 @@ pub fn serve(analyzer: Analyzer, llm: LlmArgs, port: u16) -> Result<()> {
     let app = Arc::new(App {
         analyzer: Mutex::new(analyzer),
         coach: Mutex::new(None),
-        model: Mutex::new(llm.model().unwrap_or_default()),
+        ep: Mutex::new(llm.active().clone()),
         llm,
         engine_name,
         spent: Mutex::new((0.0, false)),
@@ -115,6 +117,9 @@ pub fn serve(analyzer: Analyzer, llm: LlmArgs, port: u16) -> Result<()> {
         .route("/api/forget", post(forget))
         .route("/api/models", get(models))
         .route("/api/model", post(set_model))
+        .route("/api/settings", get(get_settings).post(save_settings))
+        .route("/api/settings/test", post(test_settings))
+        .route("/api/settings/detect", get(detect))
         .route(
             "/{*path}",
             get(|Path(p): Path<String>| async move { serve_asset(&p) }),
@@ -151,26 +156,58 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 async fn info(State(app): State<Shared>) -> Json<Value> {
     let (spent, unpriced) = *lock(&app.spent);
+    let ep = lock(&app.ep).clone();
     Json(json!({
         "engine": app.engine_name,
-        "model": *lock(&app.model),
-        "url": app.llm.llm_url,
+        "provider": ep.provider,
+        "model": ep.model,
         "assets": CM,
         "spent_usd": spent,
         "spent_incomplete": unpriced,
     }))
 }
 
-/// Presets with prices, the current model, and the per-question limits.
-async fn models(State(app): State<Shared>) -> Json<Value> {
-    let current = lock(&app.model).clone();
-    Json(json!({
-        "current": current,
-        "current_prices": app.llm.prices_for(&current),
-        "presets": trainer_llm::models::presets(),
-        "max_tool_rounds": app.llm.llm_max_tool_rounds,
-        "max_tool_calls": app.llm.llm_max_tool_calls,
-    }))
+async fn blocking_json<F>(f: F) -> Response
+where
+    F: FnOnce() -> Result<Value, String> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r)
+        .map_or_else(bad, |v| Json(v).into_response())
+}
+
+/// Models to choose from: the presets (with prices) for Fireworks, else
+/// what the provider's `/models` lists. Plus the per-question limits.
+async fn models(State(app): State<Shared>) -> Response {
+    blocking_json(move || {
+        let ep = lock(&app.ep).clone();
+        let current = ep.model.clone().unwrap_or_default();
+        let (presets, available) = if ep.provider == "fireworks" {
+            (trainer_llm::models::presets(), Vec::new())
+        } else {
+            let mut list = trainer_llm::openai::list_models(
+                &ep.url,
+                ep.key.as_deref(),
+                std::time::Duration::from_secs(3),
+            )
+            .unwrap_or_default();
+            list.truncate(500);
+            (Vec::new(), list)
+        };
+        Ok(json!({
+            "provider": ep.provider,
+            "provider_label": settings::kind(&ep.provider).map(|k| k.label),
+            "current": current,
+            "current_prices": app.llm.prices_for(&ep, &current),
+            "presets": presets,
+            "available": available,
+            "max_tool_rounds": app.llm.llm_max_tool_rounds,
+            "max_tool_calls": app.llm.llm_max_tool_calls,
+        }))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -178,23 +215,172 @@ struct ModelReq {
     model: String,
 }
 
+/// Swap the coach's provider (or drop the session if the new one cannot be
+/// built, e.g. no key), then make `ep` current. Waits for a running answer.
+fn apply(app: &App, ep: Endpoint) -> Option<String> {
+    let mut coach = lock(&app.coach);
+    let warning = match &ep.model {
+        Some(m) => match app.llm.provider_for(&ep, m) {
+            Ok(p) => {
+                if let Some(s) = coach.as_mut() {
+                    s.set_provider(p);
+                }
+                None
+            }
+            Err(e) => {
+                *coach = None;
+                Some(e.to_string())
+            }
+        },
+        None => Some("no model chosen yet".into()),
+    };
+    *lock(&app.ep) = ep;
+    warning
+}
+
 async fn set_model(State(app): State<Shared>, Json(r): Json<ModelReq>) -> Response {
     let model = r.model.trim().to_string();
     if model.is_empty() {
         return bad("empty model id");
     }
-    tokio::task::spawn_blocking(move || {
-        // Waits for a running answer to finish, then swaps the provider.
-        if let Some(s) = lock(&app.coach).as_mut() {
-            s.set_provider(app.llm.provider_for(&model).map_err(|e| e.to_string())?);
+    blocking_json(move || {
+        let mut ep = lock(&app.ep).clone();
+        ep.model = Some(model.clone());
+        if let Some(w) = apply(&app, ep.clone()) {
+            return Err(w);
         }
-        *lock(&app.model) = model.clone();
-        Ok::<_, String>(json!({"model": model, "prices": app.llm.prices_for(&model)}))
+        // Remember the choice when it is the provider saved in Settings.
+        let mut saved = settings::load();
+        if saved.provider.as_deref() == Some(ep.provider.as_str()) {
+            saved
+                .providers
+                .entry(ep.provider.clone())
+                .or_default()
+                .model = Some(model.clone());
+            let _ = settings::save(&saved);
+        }
+        Ok(json!({"model": model, "prices": app.llm.prices_for(&ep, &model)}))
     })
     .await
-    .map_err(|e| e.to_string())
-    .and_then(|r| r)
-    .map_or_else(bad, |v| Json(v).into_response())
+}
+
+/// Every provider with its saved URL and model, and whether a key is set
+/// (only its last characters, never the key itself, go to the page).
+async fn get_settings(State(app): State<Shared>) -> Json<Value> {
+    let saved = settings::load();
+    let ep = lock(&app.ep).clone();
+    let providers: Vec<Value> = PROVIDERS
+        .iter()
+        .map(|k| {
+            let e = saved.endpoint(k.id, &env_var);
+            json!({
+                "id": k.id,
+                "label": k.label,
+                "default_url": k.default_url,
+                "url_editable": k.url_editable,
+                "needs_key": k.needs_key,
+                "key_env": k.key_env,
+                "url": e.url,
+                "model": e.model,
+                "key": {
+                    "set": e.key.is_some(),
+                    "hint": e.key.as_deref().map(settings::key_hint),
+                    "source": e.key_source,
+                },
+            })
+        })
+        .collect();
+    Json(json!({
+        "active": ep.provider,
+        "active_url": ep.url,
+        "active_model": ep.model,
+        "providers": providers,
+        "path": settings::path(),
+        "from_flags": app.llm.llm_url.is_some(),
+    }))
+}
+
+#[derive(Deserialize)]
+struct SettingsReq {
+    provider: String,
+    #[serde(default)]
+    url: Option<String>,
+    /// A new key; absent or empty keeps the saved one.
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    clear_key: bool,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+fn nonempty(s: Option<String>) -> Option<String> {
+    s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// The URL for a request: only local/custom providers take one from the page.
+fn request_url(k: &settings::ProviderKind, url: Option<String>) -> Result<String, String> {
+    if !k.url_editable {
+        return Ok(k.default_url.to_string());
+    }
+    let url = nonempty(url).unwrap_or_default();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("the URL must start with http:// or https://".into());
+    }
+    Ok(url.trim_end_matches('/').to_string())
+}
+
+async fn save_settings(State(app): State<Shared>, Json(r): Json<SettingsReq>) -> Response {
+    blocking_json(move || {
+        let k = settings::kind(&r.provider).ok_or("unknown provider")?;
+        let url = request_url(k, r.url)?;
+        let mut saved = settings::load();
+        let entry = saved.providers.entry(k.id.to_string()).or_default();
+        if entry.url.as_deref().is_some_and(|u| u != url) && k.url_editable {
+            // A key saved for another URL must not follow the new one.
+            entry.key = None;
+        }
+        if k.url_editable {
+            entry.url = Some(url);
+        }
+        if r.clear_key {
+            entry.key = None;
+        } else if let Some(key) = nonempty(r.key) {
+            entry.key = Some(key);
+        }
+        entry.model = nonempty(r.model);
+        saved.provider = Some(k.id.to_string());
+        let path = settings::save(&saved).map_err(|e| format!("{e:#}"))?;
+        let ep = saved.endpoint(k.id, &env_var);
+        let warning = apply(&app, ep);
+        Ok(json!({"saved": path, "warning": warning}))
+    })
+    .await
+}
+
+/// `GET /models` with the given (or saved) key: checks URL and key.
+async fn test_settings(Json(r): Json<SettingsReq>) -> Response {
+    blocking_json(move || {
+        let k = settings::kind(&r.provider).ok_or("unknown provider")?;
+        let url = request_url(k, r.url)?;
+        let saved = settings::load().endpoint(k.id, &env_var);
+        let key = nonempty(r.key).or(if saved.url == url { saved.key } else { None });
+        if key.is_none() && k.needs_key {
+            return Err(format!("enter an API key for {}", k.label));
+        }
+        let models =
+            trainer_llm::openai::list_models(&url, key.as_deref(), std::time::Duration::from_secs(10))
+                .map_err(|e| e.to_string())?;
+        Ok(json!({"count": models.len(), "models": models.into_iter().take(500).collect::<Vec<_>>()}))
+    })
+    .await
+}
+
+async fn detect() -> Response {
+    blocking_json(|| {
+        Ok(json!({"servers": settings::detect_local(std::time::Duration::from_millis(800))}))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -411,12 +597,18 @@ fn run_coach(
     text: &str,
 ) -> Result<(), String> {
     let mut coach = lock(&app.coach);
-    let model = lock(&app.model).clone();
-    if model.is_empty() {
-        return Err("choose a model first".into());
-    }
+    let ep = lock(&app.ep).clone();
+    let Some(model) = ep.model.clone() else {
+        return Err(
+            "no model chosen: open Settings (top right) to pick a provider and model".into(),
+        );
+    };
     if coach.is_none() {
-        *coach = Some(app.llm.session_for(&model).map_err(|e| e.to_string())?);
+        *coach = Some(
+            app.llm
+                .session_for(&ep, &model)
+                .map_err(|e| e.to_string())?,
+        );
     }
     let s = coach.as_mut().expect("just set");
     // The engine is locked per use, not for the whole answer, so the engine
@@ -456,7 +648,7 @@ fn run_coach(
             }
         },
     );
-    let prices = app.llm.prices_for(&model);
+    let prices = app.llm.prices_for(&ep, &model);
     let u = s.usage.since(before);
     let cost = prices.map(|p| p.cost(u));
     let (spent, unpriced) = {

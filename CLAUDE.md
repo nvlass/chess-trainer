@@ -35,10 +35,20 @@ target/release/chess-trainer serve            # http://127.0.0.1:8765/
 target/release/chess-trainer bench --llm-model … --price-in 0.15 --price-out 0.60   # see bench/README.md
 ```
 
-LLM config (`ask`): `--llm-url` / `$CHESS_TRAINER_LLM_URL` (default Fireworks),
-`--llm-model` / `$CHESS_TRAINER_LLM_MODEL`, `--llm-max-tokens` /
-`$CHESS_TRAINER_LLM_MAX_TOKENS` (default 4096, includes hidden reasoning), key from `$CHESS_TRAINER_LLM_KEY`,
-or `$FIREWORKS_KEY` for Fireworks URLs (kept in the git-ignored `.env`).
+LLM config (`ask`), resolved in `LlmArgs::resolve` (main.rs) in this order:
+flags/env (`--llm-url` / `$CHESS_TRAINER_LLM_URL`, `--llm-model` /
+`$CHESS_TRAINER_LLM_MODEL`), then the settings file written by the web UI's
+Settings dialog (`settings.rs`; per-user config dir, mode 600,
+`$CHESS_TRAINER_CONFIG` overrides the path — use it in tests, never touch
+the user's real file), then Fireworks; with nothing configured and no key, a
+detected local server. Keys: the provider's env var (`$FIREWORKS_KEY`,
+`$OPENROUTER_API_KEY`) beats a saved key; `$CHESS_TRAINER_LLM_KEY` only goes
+with an explicit `--llm-url`. Hosted providers have fixed URLs so a saved
+key never goes elsewhere; a saved local/custom key is dropped when its URL
+changes; the page only ever sees a key's last 4 characters.
+`--llm-max-tokens` / `$CHESS_TRAINER_LLM_MAX_TOKENS` (default: preset, else
+4096, includes hidden reasoning). Fireworks key for development: `FIREWORKS_KEY`
+in the git-ignored `.env`.
 Cheap Fireworks model for testing: `accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b`.
 
 Engine lookup: `--engine`, `$CHESS_TRAINER_ENGINE`, `stockfish` on PATH,
@@ -78,6 +88,9 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     modes share one conversation.
   - `bench.rs` benchmark cases and literal answer checks.
 - `crates/trainer-cli` — `chess-trainer` binary (clap).
+  - `settings.rs` providers (Fireworks, OpenRouter, local, custom), the
+    settings file, `Endpoint` resolution, local server detection
+    (`openai::list_models` on the default ports).
   - `coach_log.rs` `--llm-log FILE` / `$CHESS_TRAINER_LLM_LOG`: one JSON
     line per coach exchange (study and serve): message sent incl. bundle,
     tool calls with results, answer, tokens. Ask the user for this file when
@@ -183,9 +196,17 @@ stream only the final explanation.
    - Benchmark reports tool calls, tokens and cost per case; check the
      limits on it before changing defaults.
 9. **Packaging** — "download, run, minimal setup" (after 7):
-   - Release binaries via cargo-dist (MIT/Apache) in GitHub Actions: macOS
-     arm64/x86_64, Linux, Windows; GitHub Releases + shell/PowerShell
-     installers, optionally a Homebrew tap (later Scoop/winget). Built-in
+   - Done: release binaries via cargo-dist 0.34 (`dist-workspace.toml`,
+     generated `.github/workflows/release.yml`; edit the toml and run `dist
+     generate`, never the workflow by hand). Pushing a tag like `v0.1.0`
+     (or `v0.1.0-rc1`, a prerelease) builds macOS arm64/x86_64, Linux
+     x86_64/arm64 (glibc, ubuntu-22.04) and Windows x86_64, and creates a
+     GitHub Release with archives (binary + LICENSE, NOTICE, README),
+     checksums and shell/PowerShell installers. To release: bump
+     `workspace.package.version`, commit, `git tag vX.Y.Z && git push --tags`.
+     Local check: `dist plan`, `dist build --artifacts=local --target
+     aarch64-apple-darwin`.
+   - Open: optionally a Homebrew tap (later Scoop/winget); built-in
      updater check against GitHub Releases.
    - `chess-trainer` with no arguments = `serve` + open the browser.
    - Stockfish (GPL, stays a separate process): if none is found, the UI
@@ -194,12 +215,12 @@ stream only the final explanation.
      managers (`brew install stockfish`, apt) keep working via the lookup.
      Shipping Stockfish inside our archive is possible (aggregation) but
      brings GPL source obligations per release — avoid.
-   - First-run settings page instead of environment variables: provider
-     (Fireworks, OpenRouter, Anthropic, local Ollama/llama-server — detect a
-     running Ollama and list its models for a zero-cost path), model preset,
-     API key with "test connection". Stored in the user config dir (mode
-     600); optionally the OS keychain via `keyring` (MIT/Apache). `.env` and
-     flags keep working for development.
+   - Done: Settings dialog in the web UI (provider, URL, key, model, "test
+     connection", "find local servers"), saved in the user config dir (mode
+     600); a running local server is used when nothing is configured.
+     Open: Anthropic once its backend exists; optionally the OS keychain via
+     `keyring` (MIT/Apache) instead of a plain-text key; open the dialog
+     automatically on first run.
    - Signing: macOS Gatekeeper needs a Developer ID + notarization ($99/yr);
      Windows SmartScreen wants a code-signing certificate. Start unsigned
      with clear instructions (or Homebrew), decide later.

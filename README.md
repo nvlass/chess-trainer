@@ -31,9 +31,30 @@ moves, call these tools, and narrate the results.
 Each mode is a system prompt plus a pre-computed analysis bundle, so the model
 needs only a few tool calls — which matters for local models.
 
+## Install
+
+Prebuilt binaries for macOS (Apple Silicon and Intel), Linux (x86_64 and
+arm64) and Windows are attached to each
+[GitHub release](https://github.com/nvlass/chess-trainer/releases), with
+one-line installers:
+
+```sh
+# macOS / Linux
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/nvlass/chess-trainer/releases/latest/download/chess-trainer-installer.sh | sh
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/nvlass/chess-trainer/releases/latest/download/chess-trainer-installer.ps1 | iex"
+```
+
+The binaries are not signed yet. If macOS refuses to open a binary
+downloaded with a browser, right-click it and choose Open (or use the
+installer above); Windows may show a SmartScreen warning ("More info" → "Run
+anyway"). Stockfish is not included: install it separately (below). On
+Windows, rename the official `stockfish-windows-….exe` to `stockfish.exe` on
+your `PATH`, or pass `--engine C:\path\to\stockfish.exe`.
+
 ## Requirements
 
-- Rust 1.85+
+- Rust 1.85+ (only to build from source)
 - A UCI engine, normally [Stockfish](https://stockfishchess.org/download/)
   (`brew install stockfish`, `apt install stockfish`, or the official binary).
   Found via `--engine`, `$CHESS_TRAINER_ENGINE`, `stockfish` on `PATH`, or
@@ -65,14 +86,29 @@ LLM coach.
 
 ### The coach (`ask`)
 
-Any OpenAI-compatible endpoint works (Fireworks, OpenRouter, llama.cpp
-`llama-server`). The model calls the engine and feature tools; it is told never
-to state a chess fact that did not come from a tool.
+Any OpenAI-compatible endpoint works: Fireworks, OpenRouter, or a local
+llama.cpp `llama-server`, Ollama or LM Studio. The model calls the engine and
+feature tools; it is told never to state a chess fact that did not come from
+a tool.
+
+**Setting it up.** The easiest way is the web UI's **Settings** (top right
+of `chess-trainer serve`): pick the provider, paste the API key, choose the
+model, and press *Test connection*. *Find local servers* looks for
+llama.cpp (port 8080), Ollama (11434) and LM Studio (1234). With nothing
+configured and no key, a running local server is used automatically. The
+settings are saved per user (macOS: `~/Library/Application
+Support/chess-trainer/settings.json`, Linux: `~/.config/chess-trainer/`,
+Windows: `%APPDATA%\chess-trainer\`; override with
+`$CHESS_TRAINER_CONFIG`), readable only by you; `study` and `bench` use them
+too. The key is stored in plain text in that file.
+
+Flags and environment variables take precedence over the saved settings:
 
 ```sh
-export CHESS_TRAINER_LLM_URL=https://api.fireworks.ai/inference/v1   # default
+export CHESS_TRAINER_LLM_URL=https://api.fireworks.ai/inference/v1
 export CHESS_TRAINER_LLM_MODEL=accounts/fireworks/models/<model>
-export CHESS_TRAINER_LLM_KEY=...        # or FIREWORKS_KEY for Fireworks
+export FIREWORKS_KEY=...     # OPENROUTER_API_KEY for OpenRouter;
+                             # CHESS_TRAINER_LLM_KEY goes with CHESS_TRAINER_LLM_URL
 $B study examples/opera.pgn
 > g 24
 > ask I want to give up a rook on d7 to open the d-file. Does that work?
