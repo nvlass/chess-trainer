@@ -101,6 +101,13 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     without one), unpacked with the system `tar`, copied to
     `<data dir>/stockfish/stockfish[.exe]` (`$CHESS_TRAINER_DATA` overrides
     the data dir — use it in tests). The engine lookup tries it last.
+  - `library.rs` the game library: PGN files under `<data dir>/library`
+    (one game per file, sub-folders = folders), listed by scanning and
+    parsing (no index file yet); ids are relative paths checked by
+    `resolve` (no `..`, no absolute paths, no hidden folders, `.pgn` only);
+    `save` overwrites only if the file's mtime matches what the page opened
+    (else writes "<name> (copy).pgn"); `trash` moves to `.trash/`. Web:
+    `/api/library`, `/open`, `/save` (body = export request), `/trash`.
   - `coach_log.rs` `--llm-log FILE` / `$CHESS_TRAINER_LLM_LOG`: one JSON
     line per coach exchange (study and serve): message sent incl. bundle,
     tool calls with results, answer, tokens. Ask the user for this file when
@@ -183,10 +190,15 @@ stream only the final explanation.
    from UCI; comment = `[%eval x]` + original comment + "Coach (model),
    asked "…": answer" as plain text; `Annotator` tag) and downloads it.
    Loading it back restores variations and comments.
-   Next, in order: (2) a library: save into the data dir instead of only
-   downloading, a file list / simple index (title, players, date, number of
-   coach notes, last opened), reopen and keep annotating; then (3) virtual
-   folders and search; then (4) the raw material for re-runs: link each
+   Done (phase 2): the library (`library.rs`): Save into the data dir,
+   autosave after each change while a game is in the library, Library
+   dialog (folders, search, open, delete to `.trash`), copy on conflict.
+   A file with several games opens read-only (Save stores the current game
+   as a new one). Next, in order: (3) "Review game" in the UI (marks moves
+   ?! ? ??, evals, engine lines at mistakes as variations; saved with the
+   game) — the "deep study" loop is library + review + coach + annotate;
+   then folders as first-class (rename/move games, new folder) and an index
+   file if scanning gets slow; then (4) the raw material for re-runs: link each
    note to its `--llm-log` entry (bundle, tool calls, model, cost) by an id,
    and re-run a saved question with another model or depth to compare.
    Optional later: a "full review" export (eval for every move, NAGs and the

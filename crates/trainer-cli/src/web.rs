@@ -182,6 +182,10 @@ pub fn serve(
         .route("/api/info", get(info))
         .route("/api/pgn", post(load_pgn))
         .route("/api/pgn/export", post(export_pgn))
+        .route("/api/library", get(library_list))
+        .route("/api/library/open", post(library_open))
+        .route("/api/library/save", post(library_save))
+        .route("/api/library/trash", post(library_trash))
         .route("/api/legal", post(legal))
         .route("/api/analyse", post(analyse))
         .route("/api/coach", post(coach))
@@ -582,12 +586,8 @@ fn line_json(mut board: Board, line: &[pgn::Ply]) -> Value {
     )
 }
 
-async fn load_pgn(Json(r): Json<PgnReq>) -> Response {
-    let games = match pgn::parse_games(&r.pgn) {
-        Ok(g) => g,
-        Err(e) => return bad(e),
-    };
-    let games: Vec<Value> = games
+fn games_json(games: &[pgn::Game]) -> Vec<Value> {
+    games
         .iter()
         .map(|g| {
             json!({
@@ -596,8 +596,14 @@ async fn load_pgn(Json(r): Json<PgnReq>) -> Response {
                 "plies": line_json(g.start.clone(), &g.plies),
             })
         })
-        .collect();
-    Json(json!({ "games": games })).into_response()
+        .collect()
+}
+
+async fn load_pgn(Json(r): Json<PgnReq>) -> Response {
+    match pgn::parse_games(&r.pgn) {
+        Ok(g) => Json(json!({ "games": games_json(&g) })).into_response(),
+        Err(e) => bad(e),
+    }
 }
 
 /// A coach exchange attached to a move, written into its comment.
@@ -725,15 +731,9 @@ fn build_line(mut board: Board, nodes: &[NodeReq]) -> Result<Vec<pgn::Ply>, Stri
 }
 
 /// The page's move tree (with coach notes and evals) as PGN text.
-async fn export_pgn(Json(r): Json<ExportReq>) -> Response {
-    let start = match parse_fen(&r.start_fen) {
-        Ok(b) => b,
-        Err(e) => return bad(e),
-    };
-    let plies = match build_line(start.clone(), &r.plies) {
-        Ok(p) => p,
-        Err(e) => return bad(e),
-    };
+fn export_text(r: ExportReq) -> Result<String, String> {
+    let start = parse_fen(&r.start_fen)?;
+    let plies = build_line(start.clone(), &r.plies)?;
     let mut headers: Vec<(String, String)> = r
         .headers
         .into_iter()
@@ -756,7 +756,84 @@ async fn export_pgn(Json(r): Json<ExportReq>) -> Response {
         result: r.result,
         initial_comment: (!initial.is_empty()).then(|| initial.join(" ")),
     };
-    Json(json!({"pgn": pgn::write_game(&g)})).into_response()
+    Ok(pgn::write_game(&g))
+}
+
+async fn export_pgn(Json(r): Json<ExportReq>) -> Response {
+    match export_text(r) {
+        Ok(t) => Json(json!({"pgn": t})).into_response(),
+        Err(e) => bad(e),
+    }
+}
+
+fn library_root() -> Result<std::path::PathBuf, String> {
+    crate::library::root().ok_or_else(|| "no data directory for the library".to_string())
+}
+
+async fn library_list() -> Response {
+    blocking_json(|| {
+        let root = library_root()?;
+        Ok(json!({"root": root, "entries": crate::library::list(&root)}))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct LibIdReq {
+    id: String,
+}
+
+async fn library_open(Json(r): Json<LibIdReq>) -> Response {
+    blocking_json(move || {
+        let root = library_root()?;
+        let (text, modified) = crate::library::read(&root, &r.id).map_err(|e| format!("{e:#}"))?;
+        let games = pgn::parse_games(&text).map_err(|e| e.to_string())?;
+        Ok(json!({"id": r.id, "modified": modified, "games": games_json(&games)}))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct LibSaveReq {
+    /// The library game being edited; absent for a new one.
+    #[serde(default)]
+    id: Option<String>,
+    /// `modified` from when it was opened or last saved.
+    #[serde(default)]
+    modified: Option<u64>,
+    /// For a new file: its name and folder.
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    folder: String,
+    game: ExportReq,
+}
+
+async fn library_save(Json(r): Json<LibSaveReq>) -> Response {
+    blocking_json(move || {
+        let root = library_root()?;
+        let text = export_text(r.game)?;
+        let s = crate::library::save(
+            &root,
+            r.id.as_deref(),
+            r.modified,
+            &r.title,
+            &r.folder,
+            &text,
+        )
+        .map_err(|e| format!("{e:#}"))?;
+        Ok(json!({"id": s.id, "modified": s.modified, "copied": s.copied}))
+    })
+    .await
+}
+
+async fn library_trash(Json(r): Json<LibIdReq>) -> Response {
+    blocking_json(move || {
+        let root = library_root()?;
+        crate::library::trash(&root, &r.id).map_err(|e| format!("{e:#}"))?;
+        Ok(json!({"ok": true}))
+    })
+    .await
 }
 
 fn parse_fen(fen: &str) -> Result<Board, String> {

@@ -1,4 +1,5 @@
 mod coach_log;
+mod library;
 mod settings;
 mod stockfish;
 mod web;

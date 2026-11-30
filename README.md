@@ -146,7 +146,17 @@ move list (the engine follows; "Back to main line" returns, "Delete move"
 prunes a try) — and use the coach panel: **Ask**, **Check my plan**,
 **What's good for White / Black?**.
 
-**Save PGN** downloads the game with your variations, the engine evaluation
+**Library.** *Save* keeps the game in your library — a folder of PGN files
+in your user data folder (macOS: `~/Library/Application
+Support/chess-trainer/library/`; sub-folders are folders in the library,
+and PGN files you copy in show up too). After the first save, every change
+(a new move or variation, a deletion, a coach answer) saves itself. *Library*
+lists your games by folder with a search box; open one to keep studying it,
+or delete it (moved to the library's `.trash` folder). If a game changed on
+disk since you opened it, your version is saved as a copy instead of
+overwriting it.
+
+**Download PGN** gives you the game with your variations, the engine evaluation
 of every position you looked at (as `[%eval …]`, White's point of view, the
 form Lichess and other viewers read) and each coach answer as a comment on
 the move where you asked (💬 in the move list). Loading that file again

@@ -118,6 +118,19 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
 .settings .keyrow input { flex: 1; }
 .settings .found { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .settings .found button { text-align: left; }
+.library { width: min(760px, calc(100vw - 32px)); }
+#libSearch { flex: 1; max-width: 360px; padding: 5px 6px; }
+#libList { max-height: 60vh; overflow-y: auto; margin-top: 8px; border-top: 1px solid var(--line); }
+#libList .folder { font-size: 12px; color: var(--muted); padding: 8px 4px 2px; text-transform: uppercase; letter-spacing: .04em; }
+#libList .item { display: flex; gap: 8px; align-items: center; padding: 6px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+#libList .item:hover { background: var(--chip); }
+#libList .item .what { flex: 1; min-width: 0; }
+#libList .item .t { font-weight: 600; overflow-wrap: anywhere; }
+#libList .item .d { font-size: 12px; color: var(--muted); }
+#libList .item button { font-size: 12px; padding: 2px 8px; }
+#libList .empty { padding: 16px 4px; color: var(--muted); }
+#libStatus { margin-left: 6px; }
+#gameTitle, #libStatus { max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #setStatus { min-height: 1.2em; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
 #setStatus.ok { color: var(--accent); }
 #setStatus.err { color: var(--bad); }
@@ -134,9 +147,12 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
   <button id="btnPgn">Load PGN…</button>
   <button id="btnFen">Set FEN…</button>
   <button id="btnNew">New game</button>
-  <button id="btnSave" title="Download the game with your side lines, engine evaluations and coach answers">Save PGN</button>
+  <button id="btnLibrary" title="Your saved games">Library</button>
+  <button id="btnSave" title="Save to the library; after that, changes save themselves">Save</button>
+  <button id="btnDownload" title="Download the game with your side lines, engine evaluations and coach answers">Download PGN</button>
   <select id="gameSel" hidden></select>
   <span id="gameTitle"></span>
+  <span class="hint" id="libStatus"></span>
   <span class="grow"></span>
   <span class="hint" id="info"></span>
   <button id="btnSettings" title="LLM provider, API key and model">Settings</button>
@@ -232,6 +248,34 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
     <div class="row">
       <button value="cancel">Cancel</button>
       <button class="primary" value="ok">Set</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="libDlg" class="library">
+  <form method="dialog">
+    <div class="row" style="justify-content:space-between;margin-top:0">
+      <b>Library</b>
+      <input id="libSearch" placeholder="Search players, events, folders…" autocomplete="off">
+    </div>
+    <div id="libList"></div>
+    <p class="hint" id="libRoot"></p>
+    <div class="row"><button value="cancel">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="saveDlg" class="settings">
+  <form method="dialog">
+    <p><b>Save to the library</b></p>
+    <label for="saveName">Name</label>
+    <input id="saveName" autocomplete="off">
+    <label for="saveFolder">Folder (optional, e.g. <code>Openings/Sicilian</code>)</label>
+    <input id="saveFolder" list="saveFolders" autocomplete="off">
+    <datalist id="saveFolders"></datalist>
+    <p class="hint">After this, changes to the game (moves, deletions, coach answers) save themselves.</p>
+    <div class="row">
+      <button value="cancel">Cancel</button>
+      <button class="primary" value="ok">Save</button>
     </div>
   </form>
 </dialog>
@@ -381,7 +425,7 @@ board.enableMoveInput(event => {
 function playMove(mv) {
   // An existing continuation is followed; anything else becomes a new line.
   let n = S.cur.children.find(c => c.uci === mv.uci)
-  if (!n) { n = mkNode(S.cur, mv); S.cur.children.push(n) }
+  if (!n) { n = mkNode(S.cur, mv); S.cur.children.push(n); markDirty() }
   S.cur = n
   refresh(false)
 }
@@ -422,7 +466,7 @@ async function analyse(seq = S.seq) {
     // another tab); still current here, so ask again.
     if (r.skipped) return analyse(seq)
     // Saved with the game as [%eval …] (White's point of view).
-    if (at.parent && r.lines[0]) at.eval_white = r.lines[0].eval_white
+    if (at.parent && r.lines[0] && !at.eval_white) { at.eval_white = r.lines[0].eval_white; if (S.lib) markDirty() }
     $("evalText").textContent = r.lines.length ? r.lines[0].eval_text : ""
     $("lines").innerHTML = ""
     for (const l of r.lines) {
@@ -503,7 +547,7 @@ $("deleteMove").onclick = () => {
   const n = S.cur, p = n.parent
   if (!p || isMain(n)) return
   p.children = p.children.filter(c => c !== n)
-  S.cur = p; refresh()
+  S.cur = p; markDirty(); refresh()
 }
 document.addEventListener("keydown", e => {
   if (S.promoting || ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.target.closest("dialog")) return
@@ -525,7 +569,8 @@ function setGame(g) {
   S.root = {fen_after: g.start_fen, uci: null, san: null, notes: [], children: [], parent: null}
   attachLine(S.root, g.plies || [])
   S.cur = S.root
-  $("gameTitle").textContent = S.game.title
+  S.lib = null; S.dirty = false; clearTimeout(S.saveTimer); libStatus()
+  $("gameTitle").textContent = S.game.title; $("gameTitle").title = S.game.title
   refresh()
 }
 $("btnNew").onclick = () => { $("gameSel").hidden = true; setGame({title: "", start_fen: START, plies: []}) }
@@ -576,18 +621,134 @@ function fileName() {
   const base = w && b && w !== "?" ? `${w}-${b}` : `analysis-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "")}`
   return base.replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(0, 80) + ".pgn"
 }
-$("btnSave").onclick = async () => {
+const exportBody = () => ({
+  start_fen: S.game.start_fen, headers: S.game.headers, result: S.game.result,
+  initial_comment: S.game.initial_comment, initial_notes: S.root.notes, plies: lineOut(S.root),
+})
+$("btnDownload").onclick = async () => {
   try {
-    const r = await api("/api/pgn/export", {
-      start_fen: S.game.start_fen, headers: S.game.headers, result: S.game.result,
-      initial_comment: S.game.initial_comment, initial_notes: S.root.notes, plies: lineOut(S.root),
-    })
+    const r = await api("/api/pgn/export", exportBody())
     const a = document.createElement("a")
     a.href = URL.createObjectURL(new Blob([r.pgn], {type: "application/x-chess-pgn"}))
     a.download = fileName(); a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   } catch (e) { alertMsg(`Save PGN: ${e.message}`) }
 }
+
+// --- library -------------------------------------------------------------------
+// S.lib = {id, modified} while the game is a library game; then every change
+// saves itself shortly after. S.dirty: changes not saved yet.
+function libStatus(text) {
+  const st = $("libStatus")
+  if (text) { st.textContent = text; return }
+  st.title = S.lib ? `Library: ${S.lib.id}` : ""
+  st.textContent = S.lib ? `📚 ${S.lib.id.replace(/\.pgn$/, "")} · ${S.dirty ? "unsaved" : "saved"}`
+    : S.dirty ? "not in the library: Save keeps it" : ""
+}
+function markDirty() {
+  S.dirty = true; libStatus()
+  if (S.lib) { clearTimeout(S.saveTimer); S.saveTimer = setTimeout(saveToLibrary, 1500) }
+}
+async function saveToLibrary(title, folder) {
+  if (S.saving) { S.saveAgain = true; return }
+  S.saving = true; libStatus(S.lib ? "saving…" : "")
+  try {
+    const r = await api("/api/library/save", {id: S.lib?.id, modified: S.lib?.modified,
+                                              title: title || "", folder: folder || "", game: exportBody()})
+    if (r.copied) alertMsg(`"${S.lib.id}" was changed elsewhere since you opened it; your version was saved as "${r.id}".`)
+    S.lib = {id: r.id, modified: r.modified}; S.dirty = false
+  } catch (e) { alertMsg(`Library: ${e.message}`) }
+  S.saving = false; libStatus()
+  if (S.saveAgain) { S.saveAgain = false; saveToLibrary() }
+}
+window.addEventListener("beforeunload", e => { if (S.dirty && !S.lib) { e.preventDefault(); e.returnValue = "" } })
+
+function defaultName() {
+  const tag = k => (S.game.headers.find(([h]) => h.toLowerCase() === k) || [])[1]
+  const w = tag("white"), b = tag("black"), ev = tag("event"), d = (tag("date") || "").replace(/\.\?\?/g, "")
+  if (w && b && w !== "?") return [`${w} - ${b}`, ev && ev !== "?" ? ev : "", d && !d.startsWith("?") ? d : ""].filter(Boolean).join(", ")
+  return `Analysis ${new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", ".")}`
+}
+$("btnSave").onclick = async () => {
+  if (S.lib) { clearTimeout(S.saveTimer); return saveToLibrary() }
+  $("saveName").value = defaultName(); $("saveFolder").value = ""
+  try {
+    const r = await api("/api/library")
+    const folders = [...new Set(r.entries.map(e => e.folder).filter(Boolean))].sort()
+    $("saveFolders").innerHTML = ""
+    for (const f of folders) { const o = document.createElement("option"); o.value = f; $("saveFolders").append(o) }
+  } catch {}
+  $("saveDlg").showModal()
+}
+$("saveDlg").addEventListener("close", () => {
+  if ($("saveDlg").returnValue === "ok") saveToLibrary($("saveName").value.trim() || defaultName(), $("saveFolder").value.trim())
+})
+
+const ago = ms => {
+  const s = (Date.now() - ms) / 1000
+  return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago`
+    : new Date(ms).toLocaleDateString()
+}
+async function renderLibrary() {
+  const box = $("libList")
+  let r
+  try { r = await api("/api/library") } catch (e) { box.innerHTML = ""; box.textContent = e.message; return }
+  $("libRoot").textContent = `Stored as PGN files in ${r.root} (sub-folders are folders here; files you copy in show up too).`
+  const q = $("libSearch").value.trim().toLowerCase()
+  const shown = r.entries.filter(e => !q || [e.id, e.white, e.black, e.event, e.date].join(" ").toLowerCase().includes(q))
+  box.innerHTML = ""
+  if (!shown.length) { box.innerHTML = `<div class="empty">${r.entries.length ? "Nothing matches." : "No saved games yet. Use Save to add the current game."}</div>`; return }
+  const byFolder = new Map()
+  for (const e of shown) { if (!byFolder.has(e.folder)) byFolder.set(e.folder, []); byFolder.get(e.folder).push(e) }
+  for (const f of [...byFolder.keys()].sort()) {
+    if (f || byFolder.size > 1) { const h = document.createElement("div"); h.className = "folder"; h.textContent = f || "Top level"; box.append(h) }
+    for (const e of byFolder.get(f)) {
+      const it = document.createElement("div"); it.className = "item"
+      const what = document.createElement("div"); what.className = "what"
+      const t = document.createElement("div"); t.className = "t"
+      t.textContent = e.white && e.black ? `${e.white} – ${e.black}` : e.id.split("/").pop().replace(/\.pgn$/, "")
+      const d = document.createElement("div"); d.className = "d"
+      d.textContent = e.error ? `Cannot read: ${e.error}` : [
+        [e.event, e.date].filter(Boolean).join(" "), e.result && e.result !== "*" ? e.result : "",
+        `${Math.ceil(e.plies / 2)} moves`, e.variations ? `${e.variations} variation${e.variations > 1 ? "s" : ""}` : "",
+        e.notes ? `💬 ${e.notes}` : "", e.games > 1 ? `${e.games} games` : "", ago(e.modified),
+      ].filter(Boolean).join(" · ")
+      what.append(t, d)
+      const del = document.createElement("button"); del.type = "button"; del.textContent = "Delete"
+      del.title = "Moves the file to the library's .trash folder"
+      del.onclick = async ev => {
+        ev.stopPropagation()
+        if (del.dataset.armed !== "1") { del.dataset.armed = "1"; del.textContent = "Click to confirm"; return }
+        try {
+          await api("/api/library/trash", {id: e.id})
+          if (S.lib?.id === e.id) { S.lib = null; S.dirty = true; libStatus() }
+          renderLibrary()
+        } catch (err) { d.textContent = err.message }
+      }
+      it.append(what, del)
+      it.onclick = () => openFromLibrary(e.id)
+      box.append(it)
+    }
+  }
+}
+async function openFromLibrary(id) {
+  try {
+    const r = await api("/api/library/open", {id})
+    S.games = r.games
+    const sel = $("gameSel"); sel.innerHTML = ""
+    r.games.forEach((g, i) => { const o = document.createElement("option"); o.value = i; o.textContent = `${i + 1}. ${g.title}`; sel.append(o) })
+    sel.hidden = r.games.length < 2
+    setGame(r.games[0])
+    // A file with several games is not edited in place (saving would drop the
+    // others); Save then stores the current game as a new library game.
+    if (r.games.length === 1) S.lib = {id: r.id, modified: r.modified}
+    else alertMsg(`"${id}" holds ${r.games.length} games; Save stores the one you work on as a new library game.`)
+    S.dirty = false; libStatus()
+    $("libDlg").close()
+  } catch (e) { alertMsg(`Library: ${e.message}`) }
+}
+$("btnLibrary").onclick = () => { $("libSearch").value = ""; renderLibrary(); $("libDlg").showModal() }
+$("libSearch").oninput = () => renderLibrary()
 
 $("creditsLink").onclick = e => { e.preventDefault(); $("creditsDlg").showModal() }
 
@@ -638,7 +799,7 @@ async function coach(mode, side) {
         showSpent(data.spent_usd, data.spent_incomplete)
         if (!data.empty && answer.trim()) {
           at.notes.push({model: data.model, mode: mode === "explore" ? `explore ${side}` : mode, question: text, answer})
-          renderMoves()
+          renderMoves(); markDirty()
         }
         if (data.empty) {
           c.classList.add("err")
