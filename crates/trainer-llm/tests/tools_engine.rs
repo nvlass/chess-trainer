@@ -72,6 +72,14 @@ fn judge_reports_words_and_material_for_the_opera_sacrifice() {
     );
     assert!(v["material_after_continuation"]["text"].is_string());
     assert!(v["material_after_best_line"]["text"].is_string());
+    // A small model once read 13.Rxd7 as taking the rook on d8.
+    assert_eq!(
+        v["best_line_in_words"][0], "13. Rxd7: White rook d1 takes knight on d7",
+        "{v}"
+    );
+    assert!(v["continuation_in_words"]
+        .as_array()
+        .is_some_and(|a| !a.is_empty()));
 }
 
 const OPERA_13: &str = "3rkb1r/p2nqppp/5n2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR3R w k - 3 13";

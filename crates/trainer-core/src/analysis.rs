@@ -74,6 +74,9 @@ pub struct MoveJudgement {
     pub continuation: String,
     /// Engine's main line starting with the best move.
     pub best_line: String,
+    /// First moves of `continuation` / `best_line` spelled out in words.
+    pub continuation_in_words: Vec<String>,
+    pub best_line_in_words: Vec<String>,
     #[serde(skip)]
     pub best_line_moves: Vec<Move>,
     /// `eval_after` / `best_eval` in words, naming the side.
@@ -91,6 +94,9 @@ pub struct MoveJudgement {
 pub struct LineTest {
     pub start_fen: String,
     pub line: String,
+    /// `line` and `continuation` spelled out in words (first moves).
+    pub line_in_words: Vec<String>,
+    pub continuation_in_words: Vec<String>,
     pub end_fen: String,
     /// Side to move at the end of the line, and the eval from White's side.
     pub side_to_move: &'static str,
@@ -115,6 +121,8 @@ pub struct ThreatReport {
     pub passing_side: &'static str,
     /// Opponent's best line after the pass.
     pub threat_line: String,
+    /// First moves of `threat_line` in words.
+    pub threat_line_in_words: Vec<String>,
     /// Eval of the pass position, from White's view.
     pub eval_white_after_pass: Score,
     /// Eval of the real position, from White's view.
@@ -256,6 +264,8 @@ impl Analyzer {
             verdict: Verdict::from_loss(loss_cp),
             continuation,
             best_line: best_line.san.clone(),
+            continuation_in_words: notation::line_in_words(&after, &cont_moves),
+            best_line_in_words: notation::line_in_words(board, &best_line.moves),
             best_line_moves: best_line.moves.clone(),
             eval_after_text: eval_after.white_pov(mover).describe_white(),
             best_eval_text: best_score.white_pov(mover).describe_white(),
@@ -275,6 +285,8 @@ impl Analyzer {
         Ok(LineTest {
             start_fen: board.to_string(),
             line: notation::format_line(board, &moves),
+            line_in_words: notation::line_in_words(board, &moves),
+            continuation_in_words: notation::line_in_words(&end, &cont_moves),
             end_fen: end.to_string(),
             side_to_move: color_name(end.side_to_move()),
             eval_white,
@@ -303,6 +315,7 @@ impl Analyzer {
             fen: board.to_string(),
             passing_side: color_name(board.side_to_move()),
             threat_line: line,
+            threat_line_in_words: notation::line_in_words(&passed, &moves),
             eval_white_after_pass,
             eval_white_now,
             eval_white_after_pass_text: eval_white_after_pass.describe_white(),

@@ -27,6 +27,12 @@ White's; eval_after and best_eval in judge_move = the mover's). Convert to the \
 side the user cares about before explaining. Prefer the *_text fields, which \
 already say it in words: quote their numbers rather than converting yourself.
 
+Moves: every line has an *_in_words twin spelling out its first moves \
+(\"13. Rxd7: White rook d1 takes knight on d7\"). When you say what a move \
+captures, attacks or where a piece goes, take it from *_in_words, never from \
+reading the SAN yourself.
+Call the sides White and Black (\"it\"/\"they\"), never \"he\" or \"she\".
+
 Material: material_* fields give the balance in classical points (pawn 1, \
 knight/bishop 3, rook 5, queen 9) at a stated moment, with the extra pieces \
 each side has. Use them for any claim about who wins or gives up material; \

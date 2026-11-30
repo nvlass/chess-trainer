@@ -4,7 +4,7 @@
 //! Chess960). Everything that leaves this module uses standard notation, so
 //! callers never see that internal encoding.
 
-use cozy_chess::{util, Board, Color, Move};
+use cozy_chess::{util, Board, Color, GameStatus, Move, Piece};
 use thiserror::Error;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -177,6 +177,83 @@ pub fn format_line(board: &Board, moves: &[Move]) -> String {
     out.trim_end().to_string()
 }
 
+/// Plies spelled out by [`line_in_words`]; later moves matter less and cost tokens.
+pub const WORDS_PLIES: usize = 8;
+
+fn piece_name(p: Piece) -> &'static str {
+    match p {
+        Piece::Pawn => "pawn",
+        Piece::Knight => "knight",
+        Piece::Bishop => "bishop",
+        Piece::Rook => "rook",
+        Piece::Queen => "queen",
+        Piece::King => "king",
+    }
+}
+
+fn side_name(c: Color) -> &'static str {
+    match c {
+        Color::White => "White",
+        Color::Black => "Black",
+    }
+}
+
+/// A legal move in words: `White rook d1 takes knight on d7, check`.
+pub fn describe_move(board: &Board, mv: Move) -> String {
+    let side = side_name(board.side_to_move());
+    let piece = board.piece_on(mv.from).expect("legal move has a piece");
+    let mut s = if piece == Piece::King && board.colors(board.side_to_move()).has(mv.to) {
+        let long = (mv.to.file() as u8) < (mv.from.file() as u8);
+        format!(
+            "{side} castles {}",
+            if long { "queenside" } else { "kingside" }
+        )
+    } else {
+        let what = format!("{side} {} {}", piece_name(piece), mv.from);
+        let en_passant = piece == Piece::Pawn && mv.from.file() != mv.to.file();
+        match board.piece_on(mv.to) {
+            Some(victim) => format!("{what} takes {} on {}", piece_name(victim), mv.to),
+            None if en_passant => format!("{what} takes pawn en passant, landing on {}", mv.to),
+            None => format!("{what} to {}", mv.to),
+        }
+    };
+    if let Some(p) = mv.promotion {
+        s.push_str(&format!(", promotes to {}", piece_name(p)));
+    }
+    let mut after = board.clone();
+    after.play(mv);
+    if !after.checkers().is_empty() {
+        s.push_str(match after.status() {
+            GameStatus::Won => ", checkmate",
+            _ => ", check",
+        });
+    }
+    s
+}
+
+/// The first [`WORDS_PLIES`] moves of a line, one entry per move:
+/// `13. Rxd7: White rook d1 takes knight on d7`. Small models misread
+/// captures in SAN; this spells out what each move does.
+pub fn line_in_words(board: &Board, moves: &[Move]) -> Vec<String> {
+    let mut b = board.clone();
+    let mut out = Vec::new();
+    for &mv in moves.iter().take(WORDS_PLIES) {
+        let n = b.fullmove_number();
+        let dots = if b.side_to_move() == Color::White {
+            "."
+        } else {
+            "..."
+        };
+        out.push(format!(
+            "{n}{dots} {}: {}",
+            san(&b, mv),
+            describe_move(&b, mv)
+        ));
+        b.play(mv);
+    }
+    out
+}
+
 /// Every legal move on the board.
 pub fn legal_moves(board: &Board) -> Vec<Move> {
     let mut v = Vec::new();
@@ -208,6 +285,55 @@ mod tests {
 
     fn b(fen: &str) -> Board {
         fen.parse().unwrap()
+    }
+
+    #[test]
+    fn moves_in_words() {
+        // Opera game before 13.Rxd7: the rook takes the knight, not the rook on d8.
+        let opera = b("3rkb1r/p2nqppp/5n2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR3R w k - 3 13");
+        let (moves, _) = parse_line(&opera, "Rxd7 Rxd7 Rd1 Qe6 Bxd7+").unwrap();
+        assert_eq!(
+            line_in_words(&opera, &moves),
+            vec![
+                "13. Rxd7: White rook d1 takes knight on d7",
+                "13... Rxd7: Black rook d8 takes rook on d7",
+                "14. Rd1: White rook h1 to d1",
+                "14... Qe6: Black queen e7 to e6",
+                "15. Bxd7+: White bishop b5 takes rook on d7, check",
+            ]
+        );
+        let say = |fen: &str, m: &str| {
+            let board = b(fen);
+            describe_move(&board, parse_move(&board, m).unwrap())
+        };
+        let castle = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+        assert_eq!(say(castle, "O-O-O"), "White castles queenside");
+        assert_eq!(say(castle, "O-O"), "White castles kingside");
+        assert_eq!(
+            say("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "exd6"),
+            "White pawn e5 takes pawn en passant, landing on d6"
+        );
+        assert_eq!(
+            say("1n2k3/P7/8/8/8/8/8/4K3 w - - 0 1", "axb8=Q+"),
+            "White pawn a7 takes knight on b8, promotes to queen, check"
+        );
+        // Fool's mate.
+        assert_eq!(
+            say(
+                "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2",
+                "Qh4#"
+            ),
+            "Black queen d8 to h4, checkmate"
+        );
+    }
+
+    #[test]
+    fn line_in_words_stops_after_the_cap() {
+        let board = Board::default();
+        let (moves, _) = parse_line(&board, "e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7").unwrap();
+        let words = line_in_words(&board, &moves);
+        assert_eq!(words.len(), WORDS_PLIES);
+        assert_eq!(words[7], "4... Nf6: Black knight g8 to f6");
     }
 
     #[test]

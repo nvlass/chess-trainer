@@ -48,7 +48,8 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
   - `analysis.rs` `Analyzer`: judge_move, test_line, threats (null move),
     review_game; results cached by (FEN, limit, MultiPV). These are the
     LLM tools — keep outputs `Serialize` and self-explanatory: every score
-    has a `*_text` twin naming the side, lines carry `material_*` balances.
+    has a `*_text` twin naming the side, lines carry `material_*` balances
+    and an `*_in_words` twin.
   - `plan.rs` `check_plan`: matches plan moves to the engine line by
     `MoveKey` (piece + target square, or castling), so `Rd1` == `Rhd1`;
     verdicts engine_agrees / right_idea_wrong_order / playable_alternative /
@@ -97,9 +98,11 @@ strip `reasoning_content` / `<think>`. Tool-calling turns non-streaming,
 stream only the final explanation.
 
 3. **Two modes** — first version done (`plan`, `explore`; `modes.rs`,
-   `plan.rs`). Open: annotate lines in words ("13. Rxd7: rook takes knight
-   on d7"), since small models misread captures in SAN; tune on the
-   benchmark (step 6). Original spec: each = system prompt + a pre-computed analysis bundle (top
+   `plan.rs`). Lines carry `*_in_words` twins (`notation::line_in_words`,
+   first 8 plies: "13. Rxd7: White rook d1 takes knight on d7"); this cured
+   capture misreadings. Open: small models still invent what a move
+   *attacks* ("Qe6 threatens the bishop on g5") — a candidate tool fact
+   (attacked pieces after each move); tune on the benchmark (step 6). Original spec: each = system prompt + a pre-computed analysis bundle (top
    lines, threats for both sides, features) so few tool calls are needed
    (important for local models):
    - "check my plan": turn the user's idea into concrete moves, test them,

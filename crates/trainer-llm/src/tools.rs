@@ -160,6 +160,8 @@ pub struct EngineLine {
     pub material_after_line: features::MaterialBalance,
     pub depth: u32,
     pub line: String,
+    /// First moves of `line` in words ("13. Rxd7: White rook d1 takes knight on d7").
+    pub line_in_words: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -196,6 +198,7 @@ pub fn engine_lines(
                     material_after_line: features::material_after(b, &l.moves),
                     depth: l.depth,
                     line: l.san,
+                    line_in_words: notation::line_in_words(b, &l.moves),
                 }
             })
             .collect(),
