@@ -280,6 +280,41 @@ stream only the final explanation.
    - Signing: macOS Gatekeeper needs a Developer ID + notarization ($99/yr);
      Windows SmartScreen wants a code-signing certificate. Start unsigned
      with clear instructions (or Homebrew), decide later.
+10. **Explaining mistakes and plans** (target: v0.1.0, the first
+    non-rc release). Same rule as everywhere: every chess fact comes from
+    a tool, the model only narrates.
+    - (1) `classify_mistake` in trainer-core, from a `MoveJudgement` plus
+      the null-move threat before the move: loses material (which piece,
+      by which line), misses a material win, allows / misses mate, ignores
+      an existing threat, or "positional: no material change within the
+      line". Each label carries the moves that show it, in words. Tests
+      with concrete FENs; bench cases per label.
+    - (2) "Explain this mistake" on a marked move: a coach mode whose
+      bundle is the judgement + label (+ features before/after); the
+      answer becomes a note on that move. Default marks: ? and ?? (?! is
+      often too small to explain honestly).
+    - (3) Rolling window — "the plan here seems inaccurate". Single-move
+      verdicts miss drift: several "good" moves losing 20–40 cp each can
+      add up to a lost advantage with no mark at all. From the review's
+      per-move evals, slide a window over one side's moves (e.g. 4–6 of
+      their moves) and flag windows whose *cumulative* loss passes a
+      threshold (or whose eval trend swings sides) while no single move is
+      marked. For a flagged window, compute in code: the side's played
+      moves as a plan (pieces moved, target squares, region
+      king/queen-side/centre, pawn breaks, what they attack) vs the
+      engine's line from the window start, matched with `plan.rs`
+      `MoveKey` (engine_agrees / right_idea_wrong_order /
+      playable_alternative / engine_disagrees); the opponent's plan in the
+      same window (their moves + null-move threats); eval at start/end.
+      The model then explains "you were pursuing X, the engine wanted Y,
+      because Z (from the facts)". Show flagged windows as a bracket on
+      the eval graph and a note on the window's first move.
+    - (4) "Explain all" for a reviewed game: cost estimate first, confirm,
+      progress + cancel like the review; optional "key moments" summary
+      built only from the saved explanations.
+    Release v0.1.0 when: library, review, folders (done since rc2) + (1)
+    and (2) at least; then bump `workspace.package.version` to `0.1.0` and
+    tag `v0.1.0`.
 
 ## Style
 
