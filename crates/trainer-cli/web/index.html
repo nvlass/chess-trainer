@@ -119,6 +119,11 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
 #setStatus { min-height: 1.2em; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
 #setStatus.ok { color: var(--accent); }
 #setStatus.err { color: var(--bad); }
+#noEngine { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+#noEngine p { margin: 0 0 6px; font-size: 14px; }
+#noEngine .row { margin: 4px 0 8px; display: flex; gap: 8px; }
+#sfProgress { width: 100%; }
+#noEngine a { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -156,6 +161,20 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
         <label class="hint"><input type="checkbox" id="autoEngine" checked> auto</label>
         <button id="btnAnalyse">Analyse</button>
       </h2>
+      <div id="noEngine" hidden>
+        <p><b>No chess engine found.</b> The trainer uses Stockfish, a free program that runs
+          separately (GPLv3).</p>
+        <p id="sfOffer" class="hint">Checking the latest official release…</p>
+        <div class="row" style="justify-content:flex-start">
+          <button class="primary" id="sfInstall" disabled>Download Stockfish</button>
+        </div>
+        <progress id="sfProgress" max="1" value="0" hidden></progress>
+        <p id="sfStatus" class="hint"></p>
+        <p class="hint">Or install it yourself (<code>brew install stockfish</code>,
+          <code>apt install stockfish</code>, or
+          <a href="https://stockfishchess.org/download/" target="_blank" rel="noopener">stockfishchess.org</a>)
+          and restart the trainer.</p>
+      </div>
       <div id="evalText"></div>
       <div id="lines"><span class="hint">Drag pieces to try moves; the engine follows.</span></div>
     </div>
@@ -233,6 +252,8 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
     <input id="setModel" list="setModels" placeholder="model id" autocomplete="off">
     <datalist id="setModels"></datalist>
     <div class="hint" id="setModelHint"></div>
+    <div class="hint">Model list and prices as of <span id="catalogDate">…</span> ·
+      <a href="#" id="catalogUpdate">check for updates</a></div>
     <div class="row" style="justify-content:flex-start">
       <button type="button" id="setDetect">Find local servers</button>
       <button type="button" id="setTest">Test connection</button>
@@ -373,6 +394,7 @@ async function refresh(animate = true) {
   } catch (e) { $("status").textContent = e.message }
   // Debounced: stepping quickly through a game only analyses where you stop.
   clearTimeout(S.analyseTimer)
+  if (S.noEngine) return
   if ($("autoEngine").checked) {
     $("evalText").textContent = "thinking…"
     S.analyseTimer = setTimeout(() => analyse(seq), 250)
@@ -571,6 +593,7 @@ const price = p => p ? `$${p.input}/$${p.output} per 1M` : "price unknown"
 // --- model selector -------------------------------------------------------------
 async function loadModels() {
   const r = await api("/api/models")
+  $("catalogDate").textContent = r.catalog_updated
   S.limits = `Up to ${r.max_tool_calls} tool calls in ${r.max_tool_rounds} rounds per question.`
   const sel = $("modelSel"); sel.innerHTML = ""
   let found = false
@@ -663,6 +686,14 @@ $("btnSettings").onclick = async () => {
   } catch (e) { alertMsg(`Settings: ${e.message}`) }
 }
 $("setProv").onchange = e => showProvider(e.target.value)
+$("catalogUpdate").onclick = async e => {
+  e.preventDefault(); setStatus("Checking for a newer model list…")
+  try {
+    const r = await api("/api/models/update", {})
+    await loadModels()
+    setStatus(r.changed ? `Updated: prices as of ${r.updated}.` : `Already up to date (${r.updated}).`, "ok")
+  } catch (err) { setStatus(err.message, "err") }
+}
 $("setKeyClear").onclick = () => { SET.clearKey = true; $("setKeyHint").textContent = "The saved key will be removed when you save."; $("setKeyClear").hidden = true }
 $("setTest").onclick = async () => {
   setStatus("Testing…")
@@ -764,10 +795,45 @@ function md(src) {
 }
 
 // --- start -------------------------------------------------------------------
+// --- engine download ---------------------------------------------------------
+function showEngine(name) {
+  $("info").textContent = name || "no engine"
+  $("engineName").textContent = name || "Stockfish"
+  $("noEngine").hidden = !!name
+  S.noEngine = !name
+  if (!name) { offerStockfish(); $("lines").innerHTML = ""; $("evalText").textContent = "" }
+}
+async function offerStockfish() {
+  try {
+    const o = await api("/api/engine/offer")
+    $("sfOffer").innerHTML = ""
+    $("sfOffer").append(`${o.version} for this computer: `)
+    const a = document.createElement("a"); a.href = o.url; a.target = "_blank"; a.rel = "noopener"
+    a.textContent = o.file; $("sfOffer").append(a, `, ${Math.round(o.size / 1e6)} MB, from the official GitHub releases; checked against its published SHA-256.`)
+    $("sfInstall").textContent = `Download ${o.version} (${Math.round(o.size / 1e6)} MB)`
+    $("sfInstall").disabled = false
+  } catch (e) { $("sfOffer").textContent = `Could not reach GitHub: ${e.message}` }
+}
+$("sfInstall").onclick = async () => {
+  $("sfInstall").disabled = true; $("sfProgress").hidden = false; $("sfStatus").textContent = "Downloading…"
+  try { await api("/api/engine/install", {}) } catch (e) { $("sfStatus").textContent = e.message; return }
+  const poll = async () => {
+    const st = await api("/api/engine/status").catch(e => ({error: e.message}))
+    if (st.total) { $("sfProgress").max = st.total; $("sfProgress").value = st.done
+      $("sfStatus").textContent = `Downloading… ${Math.round(st.done / 1e6)} of ${Math.round(st.total / 1e6)} MB` }
+    if (st.running) return setTimeout(poll, 500)
+    $("sfProgress").hidden = true
+    if (st.error) { $("sfStatus").textContent = `Failed: ${st.error}`; $("sfInstall").disabled = false; return }
+    const i = await api("/api/info"); showEngine(i.engine); refresh()
+  }
+  poll()
+}
+
 api("/api/info").then(i => {
-  $("info").textContent = i.engine
-  $("engineName").textContent = i.engine
+  showEngine(i.engine)
   showSpent(i.spent_usd, i.spent_incomplete)
+  // First run: no provider and no local server found. Settings comes up once.
+  if (i.needs_setup) $("btnSettings").click()
 }).catch(() => {})
 loadModels().catch(e => { $("modelNote").textContent = e.message })
 refresh()

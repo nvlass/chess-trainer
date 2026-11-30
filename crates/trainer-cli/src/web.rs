@@ -13,7 +13,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -22,15 +22,19 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_stream::StreamExt;
 use trainer_core::analysis::Analyzer;
 use trainer_core::engine::color_name;
+use trainer_core::engine::{Engine, Limit};
 use trainer_core::{board_view, notation, pgn, Board};
 use trainer_llm::modes::{self, Mode};
 use trainer_llm::{Event, Session};
 
 struct App {
-    analyzer: Mutex<Analyzer>,
+    /// None until an engine is found or downloaded; never None again after.
+    analyzer: Mutex<Option<Analyzer>>,
+    limit: Limit,
     coach: Mutex<Option<Session>>,
     llm: LlmArgs,
-    engine_name: String,
+    engine_name: Mutex<Option<String>>,
+    install: Mutex<InstallState>,
     /// Provider and model for the next question; switching keeps the
     /// conversation. Lock order: `coach` before `ep`.
     ep: Mutex<Endpoint>,
@@ -43,6 +47,43 @@ struct App {
 }
 
 type Shared = Arc<App>;
+
+#[derive(Serialize, Default, Clone)]
+struct InstallState {
+    running: bool,
+    done: u64,
+    total: u64,
+    error: Option<String>,
+    installed: Option<String>,
+}
+
+/// The engine, locked; only made after checking that there is one.
+struct EngineGuard<'a>(std::sync::MutexGuard<'a, Option<Analyzer>>);
+
+impl std::ops::Deref for EngineGuard<'_> {
+    type Target = Analyzer;
+    fn deref(&self) -> &Analyzer {
+        self.0.as_ref().expect("engine checked before use")
+    }
+}
+
+impl std::ops::DerefMut for EngineGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Analyzer {
+        self.0.as_mut().expect("engine checked before use")
+    }
+}
+
+const NO_ENGINE: &str = "no chess engine yet: download Stockfish from the engine panel";
+
+impl App {
+    fn has_engine(&self) -> bool {
+        lock(&self.analyzer).is_some()
+    }
+
+    fn engine(&self) -> EngineGuard<'_> {
+        EngineGuard(lock(&self.analyzer))
+    }
+}
 
 macro_rules! asset {
     ($p:literal) => {
@@ -100,15 +141,40 @@ fn bad(e: impl std::fmt::Display) -> Response {
         .into_response()
 }
 
-pub fn serve(analyzer: Analyzer, llm: LlmArgs, port: u16) -> Result<()> {
-    let engine_name = analyzer.engine_name().to_string();
+pub fn serve(
+    analyzer: Option<Analyzer>,
+    limit: Limit,
+    llm: LlmArgs,
+    port: u16,
+    open: bool,
+) -> Result<()> {
+    let url = format!("http://127.0.0.1:{port}/");
+    let listener = match std::net::TcpListener::bind(("127.0.0.1", port)) {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            // Started twice (e.g. a second double-click): show the running one.
+            if already_running(port) {
+                println!("chess trainer is already running at {url}");
+                if open {
+                    open_browser(&url);
+                }
+                return Ok(());
+            }
+            anyhow::bail!("port {port} is in use by another program; try --port");
+        }
+        Err(e) => return Err(e.into()),
+    };
+    listener.set_nonblocking(true)?;
+    let engine_name = analyzer.as_ref().map(|a| a.engine_name().to_string());
     let app = Arc::new(App {
         analyzer: Mutex::new(analyzer),
+        limit,
         coach: Mutex::new(None),
         ep: Mutex::new(llm.active().clone()),
         analyse_gen: std::sync::atomic::AtomicU64::new(0),
         llm,
-        engine_name,
+        engine_name: Mutex::new(engine_name),
+        install: Mutex::new(InstallState::default()),
         spent: Mutex::new((0.0, false)),
     });
     let router = Router::new()
@@ -121,9 +187,13 @@ pub fn serve(analyzer: Analyzer, llm: LlmArgs, port: u16) -> Result<()> {
         .route("/api/forget", post(forget))
         .route("/api/models", get(models))
         .route("/api/model", post(set_model))
+        .route("/api/models/update", post(update_models))
         .route("/api/settings", get(get_settings).post(save_settings))
         .route("/api/settings/test", post(test_settings))
         .route("/api/settings/detect", get(detect))
+        .route("/api/engine/offer", get(engine_offer))
+        .route("/api/engine/install", post(engine_install))
+        .route("/api/engine/status", get(engine_status))
         .route(
             "/{*path}",
             get(|Path(p): Path<String>| async move { serve_asset(&p) }),
@@ -134,11 +204,43 @@ pub fn serve(analyzer: Analyzer, llm: LlmArgs, port: u16) -> Result<()> {
         .enable_all()
         .build()?;
     rt.block_on(async move {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-        println!("chess trainer at http://127.0.0.1:{port}/  (Ctrl-C to stop)");
+        let listener = tokio::net::TcpListener::from_std(listener)?;
+        println!("chess trainer at {url}  (Ctrl-C to stop)");
+        if open {
+            open_browser(&url);
+        }
         axum::serve(listener, router).await?;
         Ok(())
     })
+}
+
+/// Is our own server answering on this port?
+fn already_running(port: u16) -> bool {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(2)))
+        .build()
+        .into();
+    agent
+        .get(&format!("http://127.0.0.1:{port}/api/info"))
+        .call()
+        .ok()
+        .and_then(|mut r| r.body_mut().read_to_string().ok())
+        .is_some_and(|t| t.contains("\"assets\""))
+}
+
+fn open_browser(url: &str) {
+    let r = if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else if cfg!(windows) {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    };
+    if r.is_err() {
+        println!("open {url} in your browser");
+    }
 }
 
 async fn host_check(State(port): State<u16>, req: Request, next: Next) -> Response {
@@ -162,7 +264,9 @@ async fn info(State(app): State<Shared>) -> Json<Value> {
     let (spent, unpriced) = *lock(&app.spent);
     let ep = lock(&app.ep).clone();
     Json(json!({
-        "engine": app.engine_name,
+        "engine": *lock(&app.engine_name),
+        "needs_setup": ep.model.is_none()
+            || (ep.key.is_none() && settings::kind(&ep.provider).is_some_and(|k| k.needs_key)),
         "provider": ep.provider,
         "model": ep.model,
         "assets": CM,
@@ -206,6 +310,7 @@ async fn models(State(app): State<Shared>) -> Response {
             "current": current,
             "current_prices": app.llm.prices_for(&ep, &current),
             "presets": presets,
+            "catalog_updated": trainer_llm::models::current().updated,
             "available": available,
             "max_tool_rounds": app.llm.llm_max_tool_rounds,
             "max_tool_calls": app.llm.llm_max_tool_calls,
@@ -380,6 +485,62 @@ async fn test_settings(Json(r): Json<SettingsReq>) -> Response {
     .await
 }
 
+async fn update_models(Json(_): Json<Value>) -> Response {
+    blocking_json(|| {
+        let (date, changed) = settings::update_models().map_err(|e| format!("{e:#}"))?;
+        Ok(json!({"updated": date, "changed": changed}))
+    })
+    .await
+}
+
+/// What `install` would download for this computer (asks GitHub).
+async fn engine_offer() -> Response {
+    blocking_json(|| {
+        let (_, offer) = crate::stockfish::offer().map_err(|e| format!("{e:#}"))?;
+        serde_json::to_value(offer).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Starts the download in the background; the page polls `/api/engine/status`.
+async fn engine_install(State(app): State<Shared>, Json(_): Json<Value>) -> Response {
+    {
+        let mut st = lock(&app.install);
+        if st.running {
+            return Json(json!({"started": false})).into_response();
+        }
+        *st = InstallState {
+            running: true,
+            ..InstallState::default()
+        };
+    }
+    std::thread::spawn(move || {
+        let result = crate::stockfish::install(&|done, total| {
+            let mut st = lock(&app.install);
+            st.done = done;
+            st.total = total;
+        })
+        .and_then(|path| {
+            let engine = Engine::start(&path)?;
+            let name = engine.name.clone();
+            *lock(&app.analyzer) = Some(Analyzer::new(engine, app.limit));
+            *lock(&app.engine_name) = Some(name.clone());
+            Ok(format!("{name} at {}", path.display()))
+        });
+        let mut st = lock(&app.install);
+        st.running = false;
+        match result {
+            Ok(s) => st.installed = Some(s),
+            Err(e) => st.error = Some(format!("{e:#}")),
+        }
+    });
+    Json(json!({"started": true})).into_response()
+}
+
+async fn engine_status(State(app): State<Shared>) -> Json<InstallState> {
+    Json(lock(&app.install).clone())
+}
+
 async fn detect() -> Response {
     blocking_json(|| {
         Ok(json!({"servers": settings::detect_local(std::time::Duration::from_millis(800))}))
@@ -467,7 +628,10 @@ async fn analyse(State(app): State<Shared>, Json(r): Json<FenReq>) -> Response {
     use std::sync::atomic::Ordering;
     let mine = app.analyse_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let res = tokio::task::spawn_blocking(move || {
-        let mut a = app.analyzer.lock().unwrap_or_else(|p| p.into_inner());
+        if !app.has_engine() {
+            return Err(NO_ENGINE.to_string());
+        }
+        let mut a = app.engine();
         // Stepping fast through a game queues requests behind the engine;
         // only the newest is worth a search.
         if app.analyse_gen.load(Ordering::SeqCst) != mine {
@@ -624,7 +788,10 @@ fn run_coach(
     let s = coach.as_mut().expect("just set");
     // The engine is locked per use, not for the whole answer, so the engine
     // panel keeps working while the model writes.
-    let engine = || app.analyzer.lock().unwrap_or_else(|p| p.into_inner());
+    if !app.has_engine() {
+        return Err(NO_ENGINE.into());
+    }
+    let engine = || app.engine();
     let msg = match mode {
         None => format!("{ctx}\nQuestion: {text}"),
         Some(m) => {

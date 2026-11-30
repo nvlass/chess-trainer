@@ -48,9 +48,15 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/nvlass/chess-train
 The binaries are not signed yet. If macOS refuses to open a binary
 downloaded with a browser, right-click it and choose Open (or use the
 installer above); Windows may show a SmartScreen warning ("More info" → "Run
-anyway"). Stockfish is not included: install it separately (below). On
-Windows, rename the official `stockfish-windows-….exe` to `stockfish.exe` on
-your `PATH`, or pass `--engine C:\path\to\stockfish.exe`.
+anyway").
+
+Then run `chess-trainer` with no arguments: it starts the web UI and opens
+it in your browser (running it again just reopens the page). Stockfish is
+not included; if none is installed, the page offers to download the
+official build for your computer from Stockfish's GitHub releases (about
+80 MB, checked against its published SHA-256, kept in your user data
+folder). `chess-trainer install-stockfish` does the same from the terminal.
+The coach's Settings open on first run so you can choose a provider.
 
 ## Requirements
 
@@ -129,7 +135,7 @@ the question, so the model needs few or no tool calls.
 ### Web UI
 
 ```sh
-$B serve          # then open http://127.0.0.1:8765/
+$B serve          # then open http://127.0.0.1:8765/  (or: $B with no arguments)
 ```
 
 Load a PGN or set a FEN, step through the game (arrow keys), drag pieces to
@@ -148,6 +154,13 @@ running session total. For a model without a preset, give
 `--llm-price-in` / `--llm-price-out` (and `--llm-price-cached`).
 `--llm-max-tool-rounds` (default 6) and `--llm-max-tool-calls` (default 30)
 end the model's tool phase; the answer itself is never cut short by them.
+
+Prices change, so the model list is refreshed from this repository
+(`crates/trainer-llm/models.json`): automatically when the web UI starts
+(at most weekly; set `CHESS_TRAINER_NO_UPDATE_CHECK=1` to turn it off), with
+*check for updates* in Settings, or `chess-trainer models --update`. The
+fetched copy is kept next to the settings file and used when it is newer
+than the built-in one.
 
 `--llm-log logs/coach.jsonl` (or `$CHESS_TRAINER_LLM_LOG`) appends every coach
 exchange as one JSON line: your question, the full message sent (with the

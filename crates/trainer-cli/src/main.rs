@@ -1,5 +1,6 @@
 mod coach_log;
 mod settings;
+mod stockfish;
 mod web;
 
 use anyhow::{bail, Context, Result};
@@ -39,8 +40,9 @@ struct Cli {
     ascii: bool,
     #[command(flatten)]
     llm: LlmArgs,
+    /// Without a command: the web UI, opened in the browser.
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 /// OpenAI-compatible endpoint used by `ask` in `study`.
@@ -252,9 +254,19 @@ enum Cmd {
         /// Port on 127.0.0.1.
         #[arg(long, default_value_t = 8765)]
         port: u16,
+        /// Open the page in the default browser.
+        #[arg(long)]
+        open: bool,
     },
+    /// Download the official Stockfish build for this computer into the
+    /// per-user data directory (checksum-verified).
+    InstallStockfish,
     /// List the model presets with their prices.
-    Models,
+    Models {
+        /// Fetch the latest model list and prices from the repository first.
+        #[arg(long)]
+        update: bool,
+    },
     /// Run benchmark cases against the configured model and check the answers.
     Bench {
         #[arg(default_value = "bench/cases.json")]
@@ -285,17 +297,33 @@ fn parse_fen(s: &str) -> Result<Board> {
         .map_err(|e| anyhow::anyhow!("bad FEN '{s}': {e:?}"))
 }
 
-fn analyzer(cli: &Cli) -> Result<Analyzer> {
-    let engine = match &cli.engine {
-        Some(p) => Engine::start(p),
-        None => Engine::start_default(),
-    }
-    .context("starting the engine")?;
-    let limit = match cli.movetime {
+fn limit(cli: &Cli) -> Limit {
+    match cli.movetime {
         Some(t) => Limit::MoveTimeMs(t),
         None => Limit::Depth(cli.depth),
+    }
+}
+
+/// `--engine`, `$CHESS_TRAINER_ENGINE`, PATH, common install paths, then a
+/// Stockfish downloaded by `install-stockfish` (or the web UI).
+fn engine_path(cli: &Cli) -> Option<PathBuf> {
+    cli.engine
+        .clone()
+        .or_else(trainer_core::engine::locate_engine)
+        .or_else(stockfish::installed)
+}
+
+fn analyzer(cli: &Cli) -> Result<Analyzer> {
+    let Some(path) = engine_path(cli) else {
+        bail!(
+            "no chess engine found. Install Stockfish (brew install stockfish, apt install \
+             stockfish, or https://stockfishchess.org/download/), or run \
+             `chess-trainer install-stockfish`, or pass --engine PATH"
+        );
     };
-    Ok(Analyzer::new(engine, limit))
+    let engine =
+        Engine::start(&path).with_context(|| format!("starting the engine {}", path.display()))?;
+    Ok(Analyzer::new(engine, limit(cli)))
 }
 
 fn load_game(path: &PathBuf, n: usize) -> Result<pgn::Game> {
@@ -308,9 +336,33 @@ fn load_game(path: &PathBuf, n: usize) -> Result<pgn::Game> {
     Ok(games.swap_remove(n - 1))
 }
 
+/// The web UI. It starts without an engine too: the page then offers to
+/// download Stockfish.
+fn serve(cli: &Cli, port: u16, open: bool) -> Result<()> {
+    let analyzer = match analyzer(cli) {
+        Ok(a) => Some(a),
+        Err(e) => {
+            eprintln!("{e:#}\n(the web page offers to download Stockfish)");
+            None
+        }
+    };
+    if settings::models_check_due() {
+        std::thread::spawn(|| match settings::update_models() {
+            Ok((date, true)) => println!("model prices updated (as of {date})"),
+            Ok(_) => {}
+            Err(e) => eprintln!("(could not check for new model prices: {e:#})"),
+        });
+    }
+    web::serve(analyzer, limit(cli), cli.llm.clone(), port, open)
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    match &cli.cmd {
+    settings::load_cached_models();
+    let Some(cmd) = &cli.cmd else {
+        return serve(&cli, 8765, true);
+    };
+    match cmd {
         Cmd::Analyse { fen, multipv } => {
             let board = parse_fen(fen)?;
             let mut a = analyzer(&cli)?;
@@ -393,7 +445,18 @@ fn main() -> Result<()> {
             let mut a = analyzer(&cli)?;
             study(&mut a, game, start, !cli.ascii, &cli.llm)?;
         }
-        Cmd::Models => {
+        Cmd::Models { update } => {
+            if *update {
+                let (date, changed) = settings::update_models()?;
+                println!(
+                    "{} (prices as of {date})",
+                    if changed {
+                        "updated"
+                    } else {
+                        "already up to date"
+                    }
+                );
+            }
             for m in trainer_llm::models::presets() {
                 let p = m.prices;
                 println!(
@@ -407,9 +470,33 @@ fn main() -> Result<()> {
                 );
                 println!("    {}", m.id);
             }
-            println!("(USD per 1M tokens; the first is the default for Fireworks)");
+            println!(
+                "(USD per 1M tokens, as of {}; the first is the default for Fireworks; \
+                 `models --update` fetches the latest)",
+                trainer_llm::models::current().updated
+            );
         }
-        Cmd::Serve { port } => web::serve(analyzer(&cli)?, cli.llm.clone(), *port)?,
+        Cmd::Serve { port, open } => serve(&cli, *port, *open)?,
+        Cmd::InstallStockfish => {
+            let (_, offer) = stockfish::offer()?;
+            println!(
+                "downloading {} ({}, {:.0} MB) from {}",
+                offer.version,
+                offer.file,
+                offer.size as f64 / 1e6,
+                offer.url
+            );
+            let last = std::cell::Cell::new(0u64);
+            let path = stockfish::install(&|done, total| {
+                let pct = (done * 100).checked_div(total).unwrap_or(0);
+                if pct >= last.get() + 10 {
+                    last.set(pct);
+                    eprint!("{pct}% ");
+                }
+            })?;
+            eprintln!();
+            println!("installed and verified: {}", path.display());
+        }
         Cmd::Bench {
             cases,
             only,

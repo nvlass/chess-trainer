@@ -206,6 +206,66 @@ pub fn save(s: &Settings) -> Result<PathBuf> {
     Ok(p)
 }
 
+/// The fetched model catalog (prices), next to the settings file.
+pub fn models_cache() -> Option<PathBuf> {
+    path().map(|p| p.with_file_name("models.json"))
+}
+
+/// Use a previously fetched catalog if it is newer than the built-in one.
+pub fn load_cached_models() {
+    let Some(p) = models_cache() else { return };
+    let Ok(text) = std::fs::read_to_string(&p) else {
+        return;
+    };
+    match trainer_llm::models::parse(&text) {
+        Ok(c) => {
+            trainer_llm::models::load(c);
+        }
+        Err(e) => eprintln!("ignoring {}: {e}", p.display()),
+    }
+}
+
+/// Fetch the repository's catalog, keep it, and use it if newer. Returns the
+/// catalog date now in use and whether it changed. Sends nothing but a plain
+/// GET for a public file.
+pub fn update_models() -> Result<(String, bool)> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
+        .into();
+    let text = agent
+        .get(trainer_llm::models::UPDATE_URL)
+        .call()
+        .context("fetching the model list")?
+        .body_mut()
+        .read_to_string()?;
+    let fetched = trainer_llm::models::parse(&text)
+        .map_err(|e| anyhow::anyhow!("the fetched model list is invalid: {e}"))?;
+    let before = trainer_llm::models::current().updated;
+    if let Some(p) = models_cache() {
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        // Rewritten even when unchanged: its age decides the next check.
+        std::fs::write(&p, &text).with_context(|| format!("writing {}", p.display()))?;
+    }
+    trainer_llm::models::load(fetched);
+    let now = trainer_llm::models::current().updated;
+    Ok((now.clone(), now != before))
+}
+
+/// Weekly, unless `$CHESS_TRAINER_NO_UPDATE_CHECK` is set.
+pub fn models_check_due() -> bool {
+    if std::env::var_os("CHESS_TRAINER_NO_UPDATE_CHECK").is_some_and(|v| !v.is_empty()) {
+        return false;
+    }
+    let age = models_cache()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.elapsed().ok());
+    age.is_none_or(|a| a > Duration::from_secs(7 * 24 * 3600))
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct Detected {
     pub name: &'static str,

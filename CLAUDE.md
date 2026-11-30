@@ -91,6 +91,12 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
   - `settings.rs` providers (Fireworks, OpenRouter, local, custom), the
     settings file, `Endpoint` resolution, local server detection
     (`openai::list_models` on the default ports).
+  - `stockfish.rs` `install-stockfish` and the page's download offer:
+    latest official release via the GitHub API, one universal build per
+    OS/arch (`pick_asset`), SHA-256 from the asset's `digest` (refuses
+    without one), unpacked with the system `tar`, copied to
+    `<data dir>/stockfish/stockfish[.exe]` (`$CHESS_TRAINER_DATA` overrides
+    the data dir — use it in tests). The engine lookup tries it last.
   - `coach_log.rs` `--llm-log FILE` / `$CHESS_TRAINER_LLM_LOG`: one JSON
     line per coach exchange (study and serve): message sent incl. bundle,
     tool calls with results, answer, tokens. Ask the user for this file when
@@ -214,19 +220,24 @@ stream only the final explanation.
      aarch64-apple-darwin`.
    - Open: optionally a Homebrew tap (later Scoop/winget); built-in
      updater check against GitHub Releases.
-   - `chess-trainer` with no arguments = `serve` + open the browser.
-   - Stockfish (GPL, stays a separate process): if none is found, the UI
-     offers a one-click download of the official build for the OS from its
-     GitHub releases, checksum-verified, stored in the app data dir. Package
-     managers (`brew install stockfish`, apt) keep working via the lookup.
-     Shipping Stockfish inside our archive is possible (aggregation) but
-     brings GPL source obligations per release — avoid.
+   - Done: `chess-trainer` with no arguments = `serve --open` (a second
+     start on a busy port reopens the running page). Settings opens on first
+     run (`needs_setup` in `/api/info`). `serve` starts without an engine and
+     the engine panel offers the Stockfish download (`stockfish.rs`,
+     `/api/engine/{offer,install,status}`); package-manager installs keep
+     working via the lookup. Never ship Stockfish in our archive (GPL source
+     obligations per release).
+   - Done: model prices refresh without a release: `models.json` carries an
+     `updated` date; `models::load` takes a catalog only if newer than the
+     embedded one; fetched from `models::UPDATE_URL` (raw GitHub, main) into
+     `<config dir>/models.json` by `models --update`, Settings "check for
+     updates", or weekly at `serve` start (`$CHESS_TRAINER_NO_UPDATE_CHECK`).
+     When prices change, edit `models.json` **and bump `updated`**.
    - Done: Settings dialog in the web UI (provider, URL, key, model, "test
      connection", "find local servers"), saved in the user config dir (mode
      600); a running local server is used when nothing is configured.
      Open: Anthropic once its backend exists; optionally the OS keychain via
-     `keyring` (MIT/Apache) instead of a plain-text key; open the dialog
-     automatically on first run.
+     `keyring` (MIT/Apache) instead of a plain-text key.
    - Signing: macOS Gatekeeper needs a Developer ID + notarization ($99/yr);
      Windows SmartScreen wants a code-signing certificate. Start unsigned
      with clear instructions (or Homebrew), decide later.
