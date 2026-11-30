@@ -36,7 +36,8 @@ target/release/chess-trainer bench --llm-model … --price-in 0.15 --price-out 0
 ```
 
 LLM config (`ask`): `--llm-url` / `$CHESS_TRAINER_LLM_URL` (default Fireworks),
-`--llm-model` / `$CHESS_TRAINER_LLM_MODEL`, key from `$CHESS_TRAINER_LLM_KEY`,
+`--llm-model` / `$CHESS_TRAINER_LLM_MODEL`, `--llm-max-tokens` /
+`$CHESS_TRAINER_LLM_MAX_TOKENS` (default 4096, includes hidden reasoning), key from `$CHESS_TRAINER_LLM_KEY`,
 or `$FIREWORKS_KEY` for Fireworks URLs (kept in the git-ignored `.env`).
 Cheap Fireworks model for testing: `accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b`.
 

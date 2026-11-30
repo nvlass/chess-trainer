@@ -470,7 +470,7 @@ async function coach(mode, side) {
       else if (ev === "text") { answer += data.text; ans.innerHTML = md(answer); meta.textContent = "writing…" }
       else if (ev === "done") {
         meta.textContent = `${data.model.split(" @ ")[0].split("/").pop()} ·${data.prompt_tokens} + ${data.completion_tokens} tokens` +
-          (data.truncated ? " · cut off at the token limit" : "")
+          (data.truncated ? " · cut off at the token limit: restart with a larger --llm-max-tokens (or CHESS_TRAINER_LLM_MAX_TOKENS)" : "")
       } else if (ev === "error") { c.classList.add("err"); meta.textContent = data.message }
     })
   } catch (e) { c.classList.add("err"); meta.textContent = e.message }

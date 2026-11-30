@@ -103,6 +103,10 @@ Tool calls show as chips you can click to see the raw facts the model got.
 The server listens on 127.0.0.1 only and the page and board are embedded in
 the binary. The same `--llm-*` options and environment variables apply.
 
+Answers are capped at `--llm-max-tokens` (default 4096,
+`$CHESS_TRAINER_LLM_MAX_TOKENS`); reasoning models spend part of it on hidden
+thinking, so raise it if answers are cut off.
+
 For a local `llama-server`, use `--llm-url http://localhost:8080/v1` (no key
 needed for `http://`). `--llm-verbose` shows tool results.
 

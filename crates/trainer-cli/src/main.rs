@@ -53,8 +53,13 @@ struct LlmArgs {
     /// Model id, e.g. accounts/fireworks/models/<name>.
     #[arg(long, global = true, env = "CHESS_TRAINER_LLM_MODEL")]
     llm_model: Option<String>,
-    /// Max tokens per reply.
-    #[arg(long, global = true, default_value_t = 2048)]
+    /// Max tokens per reply, including a reasoning model's hidden thinking.
+    #[arg(
+        long,
+        global = true,
+        env = "CHESS_TRAINER_LLM_MAX_TOKENS",
+        default_value_t = 4096
+    )]
     llm_max_tokens: u32,
     /// Show tool calls and results while the coach works.
     #[arg(long, global = true)]
