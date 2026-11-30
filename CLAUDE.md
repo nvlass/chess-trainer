@@ -219,9 +219,10 @@ stream only the final explanation.
    scanning gets slow; then (4) the raw material for re-runs: link each
    note to its `--llm-log` entry (bundle, tool calls, model, cost) by an id,
    and re-run a saved question with another model or depth to compare.
-   Not yet checked: which
-   viewers draw an eval graph from `%eval` (try a saved file in Lichess
-   study import and En Croissant).
+   Checked by the user (2026-12-01): Lichess study import and En
+   Croissant both show the coach notes as plain-text comments (as
+   intended). Whether either draws an eval graph from `%eval` was not
+   reported.
 8. **Model selector and coach cost control** (next, before 7). Rule: never
    cut an analysis halfway. Limits only ever end the *tool* phase; the answer
    itself always gets its full `max_tokens`. Agreed: record and show costs;
@@ -328,9 +329,9 @@ stream only the final explanation.
     - (4) "Explain all" for a reviewed game: cost estimate first, confirm,
       progress + cancel like the review; optional "key moments" summary
       built only from the saved explanations.
-    Release v0.1.0 when: library, review, folders (done since rc2) + (1)
-    and (2) at least; then bump `workspace.package.version` to `0.1.0` and
-    tag `v0.1.0`.
+    Released v0.1.0 (2026-12-01) with library, review, folders, (1) and
+    (2); the arm64 macOS build needed "Re-run failed jobs" again. Next
+    version: 0.2.0 (rolling window (3), "explain all" (4)).
 
 ## Style
 
