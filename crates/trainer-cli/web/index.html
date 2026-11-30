@@ -491,6 +491,11 @@ async function coach(mode, side) {
         meta.textContent = `${data.model.split("/").pop()} · ${usageText(data)}` +
           (data.truncated ? " · cut off at the token limit: restart with a larger --llm-max-tokens (or CHESS_TRAINER_LLM_MAX_TOKENS)" : "")
         showSpent(data.spent_usd, data.spent_incomplete)
+        if (data.empty) {
+          c.classList.add("err")
+          ans.textContent = `The model returned no answer text (finish reason: ${data.finish_reason || "none"}), ` +
+            "even after being asked once more. Try again, or pick another model. With --llm-log, the log shows what it did."
+        }
       } else if (ev === "error") { c.classList.add("err"); meta.textContent = data.message }
     })
   } catch (e) { c.classList.add("err"); meta.textContent = e.message }

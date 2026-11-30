@@ -940,8 +940,14 @@ fn ask(
             eprintln!("(could not write the coach log: {e:#})");
         }
     }
-    result?;
+    let answer = result?;
     println!();
+    if answer.trim().is_empty() {
+        println!(
+            "  (the model returned no answer text, finish reason: {}; try again or another model)",
+            s.last_finish_reason.as_deref().unwrap_or("none")
+        );
+    }
     if s.last_finish_reason.as_deref() == Some("length") {
         println!("  (answer cut off at the token limit; raise --llm-max-tokens)");
     }

@@ -56,6 +56,11 @@ pub enum Event<'a> {
     Text(&'a str),
 }
 
+/// Sent when a round ends with no answer text: the model gets one more
+/// turn, without tools, to write the answer.
+const NUDGE: &str = "(Note from the app, not the user: no more tool calls are possible for \
+this question. Write your answer now, in plain text, from the tool results above.)";
+
 pub struct Session {
     provider: Box<dyn Provider>,
     tools: Vec<ToolSpec>,
@@ -131,8 +136,10 @@ impl Session {
         on_event: &mut dyn FnMut(Event),
     ) -> Result<String, LlmError> {
         let mut seen: Vec<(String, String)> = Vec::new();
-        for round in 0..=self.max_tool_rounds {
-            let tools_allowed = round < self.max_tool_rounds && seen.len() < self.max_tool_calls;
+        let mut nudged = false;
+        for round in 0.. {
+            let tools_allowed =
+                !nudged && round < self.max_tool_rounds && seen.len() < self.max_tool_calls;
             let req = ChatRequest {
                 messages: &self.messages,
                 tools: &self.tools,
@@ -159,6 +166,13 @@ impl Session {
             } else {
                 Vec::new()
             };
+            // No text and nothing to run (tool calls dropped at the limit, or
+            // an empty reply): ask once more, tools off, for the answer.
+            if calls.is_empty() && resp.text.trim().is_empty() && !nudged {
+                nudged = true;
+                self.messages.push(Message::User(NUDGE.to_string()));
+                continue;
+            }
             self.messages.push(Message::Assistant {
                 text: resp.text.clone(),
                 tool_calls: calls.clone(),
@@ -200,7 +214,7 @@ impl Session {
                 });
             }
         }
-        unreachable!("the last round never returns tool calls")
+        unreachable!("the loop returns once tools are no longer allowed")
     }
 }
 
@@ -333,24 +347,33 @@ mod tests {
 
     #[test]
     fn tool_rounds_are_capped() {
+        // The third call comes when tools are off: it is dropped, and the
+        // empty turn gets one nudge, which the model answers.
         let (mut s, log) = session(vec![
             call("a", "threats", "{}"),
-            call("b", "threats", "{}"),
-            call("c", "threats", "{}"),
+            call("b", "legal_moves", "{}"),
+            call("c", "engine_lines", "{}"),
+            answer("final answer"),
         ]);
         s.max_tool_rounds = 2;
         let answer = s
             .ask("?".into(), &mut |_, _| "{}".into(), &mut |_| {})
             .unwrap();
-        assert_eq!(answer, "");
+        assert_eq!(answer, "final answer");
         let choices: Vec<ToolChoice> = log.lock().unwrap().iter().map(|l| l.1).collect();
         assert_eq!(
             choices,
-            vec![ToolChoice::Auto, ToolChoice::Auto, ToolChoice::None]
+            vec![
+                ToolChoice::Auto,
+                ToolChoice::Auto,
+                ToolChoice::None,
+                ToolChoice::None
+            ]
         );
-        // The forced final turn's tool call was dropped, not left dangling.
+        // No dangling tool call; the nudge precedes the answer.
+        assert!(matches!(&s.messages()[s.messages().len() - 2], Message::User(t) if t == NUDGE));
         assert!(
-            matches!(s.messages().last(), Some(Message::Assistant { tool_calls, .. }) if tool_calls.is_empty())
+            matches!(s.messages().last(), Some(Message::Assistant { text, tool_calls }) if tool_calls.is_empty() && text == "final answer")
         );
     }
 
@@ -359,6 +382,24 @@ mod tests {
             text: text.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_empty_reply_gets_one_nudge() {
+        let (mut s, log) = session(vec![answer(""), answer("now an answer")]);
+        let a = s
+            .ask("?".into(), &mut |_, _| "{}".into(), &mut |_| {})
+            .unwrap();
+        assert_eq!(a, "now an answer");
+        let choices: Vec<ToolChoice> = log.lock().unwrap().iter().map(|l| l.1).collect();
+        assert_eq!(choices, vec![ToolChoice::Auto, ToolChoice::None]);
+        // Only one nudge: a second empty reply is returned as is.
+        let (mut s, _) = session(vec![answer(""), answer(""), answer("unused")]);
+        assert_eq!(
+            s.ask("?".into(), &mut |_, _| "{}".into(), &mut |_| {})
+                .unwrap(),
+            ""
+        );
     }
 
     #[test]

@@ -472,11 +472,13 @@ fn run_coach(
             eprintln!("could not write the coach log: {e:#}");
         }
     }
-    result.map_err(|e| e.to_string())?;
+    let answer = result.map_err(|e| e.to_string())?;
     send(
         tx,
         "done",
         json!({
+            "empty": answer.trim().is_empty(),
+            "finish_reason": s.last_finish_reason,
             "prompt_tokens": u.prompt_tokens,
             "completion_tokens": u.completion_tokens,
             "cached_prompt_tokens": u.cached_prompt_tokens,
