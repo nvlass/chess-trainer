@@ -81,3 +81,20 @@ recaptures. Both cases passed when re-run. `gpt-oss-120b` is listed by the API
 but returned 404 (not deployed).
 
 All models passed everything, so these 7 cases are too easy to tell models apart.
+
+Harder cases (Greek gift that fails, Lucena, a plan for the side not to move,
+a free-form question without a bundle), same day
+([results/2026-11-30-fireworks-hard.jsonl](results/2026-11-30-fireworks-hard.jsonl)):
+
+| Model | Passed (of 5) | Cost |
+|---|---|---|
+| deepseek-v4p1-flash | 5 | $0.024 |
+| glm-5p3-flash | 5 | $0.010 |
+| nemotron-lightning-3p5-30b-a3b | 4 | $0.003 |
+| minimax-m3 | 3 | $0.015 |
+
+All failures were real. On `opera13-plan-not-to-move`, two models treated
+Black's ...Qb4 as if Black were to move and skipped White's 13.Rxd7 (one also
+said Black is down material; Black is a point up). On `greek-gift-explore`,
+minimax brought in moves that are nowhere in the analysis and used "his".
+Every model rejected the unsound Greek gift.
