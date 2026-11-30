@@ -1,7 +1,10 @@
-//! A small PGN reader: tag pairs, main line, comments, NAGs.
+//! A small PGN reader and writer: tag pairs, moves, comments, NAGs and
+//! variations (a tree: each move keeps the alternatives to it).
 //!
-//! Side variations are parsed for well-formedness and skipped for now; the
-//! trainer walks the main line. Comments are attached to the move they follow.
+//! Comments are attached to the move they follow; a comment before the first
+//! move of a variation is that move's `pre_comment` (before the first move
+//! of the game: `Game::initial_comment`). `[%eval …]`-style commands stay in
+//! the comment text.
 
 use crate::notation::{self, NotationError};
 use cozy_chess::{Board, Move};
@@ -25,8 +28,8 @@ pub enum PgnError {
     Empty,
 }
 
-/// One half-move of the main line.
-#[derive(Debug, Clone, Serialize)]
+/// One half-move, with the alternatives to it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Ply {
     #[serde(skip)]
     pub mv: Move,
@@ -34,8 +37,28 @@ pub struct Ply {
     pub uci: String,
     /// Position before the move.
     pub fen_before: String,
+    /// Comment written before the move (first move of a variation).
+    pub pre_comment: Option<String>,
     pub comment: Option<String>,
     pub nags: Vec<u16>,
+    /// Lines played instead of this move, from the same position.
+    pub variations: Vec<Vec<Ply>>,
+}
+
+impl Ply {
+    /// `mv` played from `board`; no comments, NAGs or variations yet.
+    pub fn new(board: &Board, mv: Move) -> Self {
+        Ply {
+            mv,
+            san: notation::san(board, mv),
+            uci: notation::uci(board, mv),
+            fen_before: board.to_string(),
+            pre_comment: None,
+            comment: None,
+            nags: Vec::new(),
+            variations: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -282,17 +305,13 @@ pub fn parse_game(text: &str) -> Result<Game, PgnError> {
 }
 
 fn build_game(toks: Vec<Tok>, game_no: usize) -> Result<Game, PgnError> {
-    let mut headers = Vec::new();
-    let mut plies: Vec<Ply> = Vec::new();
-    let mut result = None;
-    let mut initial_comment = None;
-    let mut depth = 0usize;
-
-    for t in &toks {
-        if let Tok::Tag(k, v) = t {
-            headers.push((k.clone(), v.clone()));
-        }
-    }
+    let headers: Vec<(String, String)> = toks
+        .iter()
+        .filter_map(|t| match t {
+            Tok::Tag(k, v) => Some((k.clone(), v.clone())),
+            _ => None,
+        })
+        .collect();
     let start = match headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("FEN")) {
         Some((_, fen)) => fen.parse::<Board>().map_err(|_| PgnError::BadFen {
             game: game_no,
@@ -300,65 +319,237 @@ fn build_game(toks: Vec<Tok>, game_no: usize) -> Result<Game, PgnError> {
         })?,
         None => Board::default(),
     };
-    let mut board = start.clone();
-
-    for t in toks {
-        match t {
-            Tok::Tag(..) => {}
-            Tok::VariationStart => depth += 1,
-            Tok::VariationEnd => depth = depth.saturating_sub(1),
-            _ if depth > 0 => {} // inside a side variation: skipped for now
-            Tok::Comment(c) => match plies.last_mut() {
-                Some(p) => {
-                    p.comment = Some(match p.comment.take() {
-                        Some(prev) => format!("{prev} {c}"),
-                        None => c,
-                    })
-                }
-                None => initial_comment = Some(c),
-            },
-            Tok::Nag(n) => {
-                if let Some(p) = plies.last_mut() {
-                    p.nags.push(n);
-                }
-            }
-            Tok::Result(r) => result = Some(r),
-            Tok::Symbol(s) => {
-                let mv = notation::parse_move(&board, &s).map_err(|source| PgnError::BadMove {
-                    game: game_no,
-                    ply: plies.len() + 1,
-                    token: s.clone(),
-                    source,
-                })?;
-                let mut nags = Vec::new();
-                if let Some(n) = glyph_nag(&s) {
-                    nags.push(n);
-                }
-                plies.push(Ply {
-                    mv,
-                    san: notation::san(&board, mv),
-                    uci: notation::uci(&board, mv),
-                    fen_before: board.to_string(),
-                    comment: None,
-                    nags,
-                });
-                board.play(mv);
-            }
+    let mut p = LineParser {
+        toks: &toks,
+        i: 0,
+        game_no,
+        result: None,
+    };
+    // At the top level a stray ')' is ignored, so the line never "closes".
+    let (mut plies, _, pending) = p.line(start.clone(), 0)?;
+    // A comment before the first move belongs to the game.
+    let mut initial_comment = pending;
+    if let Some(first) = plies.first_mut() {
+        if let Some(pc) = first.pre_comment.take() {
+            initial_comment = Some(join_comment(initial_comment, pc));
         }
-    }
-    if depth > 0 {
-        return Err(PgnError::Unterminated {
-            game: game_no,
-            what: "variation",
-        });
     }
     Ok(Game {
         headers,
         start,
         plies,
-        result,
+        result: p.result,
         initial_comment,
     })
+}
+
+fn join_comment(prev: Option<String>, c: String) -> String {
+    match prev {
+        Some(p) => format!("{p} {c}"),
+        None => c,
+    }
+}
+
+struct LineParser<'a> {
+    toks: &'a [Tok],
+    i: usize,
+    game_no: usize,
+    result: Option<String>,
+}
+
+impl LineParser<'_> {
+    /// Moves from `board` until the line's ')' (true) or the end (false); also
+    /// returns a trailing comment that had no move to attach to.
+    fn line(
+        &mut self,
+        mut board: Board,
+        depth: usize,
+    ) -> Result<(Vec<Ply>, bool, Option<String>), PgnError> {
+        let mut line: Vec<Ply> = Vec::new();
+        // Board before the last move of `line`, where its variations start.
+        let mut before_last: Option<Board> = None;
+        let mut pending: Option<String> = None;
+        while self.i < self.toks.len() {
+            let t = &self.toks[self.i];
+            self.i += 1;
+            match t {
+                Tok::Tag(..) => {}
+                Tok::VariationEnd if depth > 0 => return Ok((line, true, pending)),
+                Tok::VariationEnd => {}
+                Tok::VariationStart => {
+                    let from = before_last.clone().unwrap_or_else(|| board.clone());
+                    let (var, closed, _) = self.line(from, depth + 1)?;
+                    if !closed {
+                        return Err(PgnError::Unterminated {
+                            game: self.game_no,
+                            what: "variation",
+                        });
+                    }
+                    match line.last_mut() {
+                        Some(last) if !var.is_empty() => last.variations.push(var),
+                        _ => {} // a variation before any move: nothing to hang it on
+                    }
+                }
+                Tok::Comment(c) => match line.last_mut() {
+                    Some(p) => p.comment = Some(join_comment(p.comment.take(), c.clone())),
+                    None => pending = Some(join_comment(pending.take(), c.clone())),
+                },
+                Tok::Nag(n) => {
+                    if let Some(p) = line.last_mut() {
+                        p.nags.push(*n);
+                    }
+                }
+                Tok::Result(r) => {
+                    if depth == 0 {
+                        self.result = Some(r.clone());
+                    }
+                }
+                Tok::Symbol(s) => {
+                    let mv =
+                        notation::parse_move(&board, s).map_err(|source| PgnError::BadMove {
+                            game: self.game_no,
+                            ply: line.len() + 1,
+                            token: s.clone(),
+                            source,
+                        })?;
+                    let mut ply = Ply::new(&board, mv);
+                    if let Some(n) = glyph_nag(s) {
+                        ply.nags.push(n);
+                    }
+                    ply.pre_comment = pending.take();
+                    line.push(ply);
+                    before_last = Some(board.clone());
+                    board.play(mv);
+                }
+            }
+        }
+        Ok((line, false, pending))
+    }
+}
+
+/// The Seven Tag Roster, in its required order.
+const STR_TAGS: [&str; 7] = ["Event", "Site", "Date", "Round", "White", "Black", "Result"];
+
+/// The game as PGN text: tags (Seven Tag Roster first), then moves with
+/// comments, NAGs and variations, wrapped at 80 columns.
+pub fn write_game(g: &Game) -> String {
+    let result = g.result.clone().unwrap_or_else(|| "*".into());
+    let mut out = String::new();
+    for k in STR_TAGS {
+        let v = if k == "Result" {
+            result.clone()
+        } else {
+            g.header(k).map(str::to_string).unwrap_or_else(|| {
+                if k == "Date" {
+                    "????.??.??".into()
+                } else {
+                    "?".into()
+                }
+            })
+        };
+        out.push_str(&tag_line(k, &v));
+    }
+    let custom_start = g.start != Board::default();
+    for (k, v) in &g.headers {
+        let skip = STR_TAGS.iter().any(|s| s.eq_ignore_ascii_case(k))
+            || (custom_start && (k.eq_ignore_ascii_case("FEN") || k.eq_ignore_ascii_case("SetUp")));
+        if !skip {
+            out.push_str(&tag_line(k, v));
+        }
+    }
+    if custom_start {
+        out.push_str(&tag_line("SetUp", "1"));
+        out.push_str(&tag_line("FEN", &g.start.to_string()));
+    }
+    out.push('\n');
+    let mut toks: Vec<String> = Vec::new();
+    if let Some(c) = &g.initial_comment {
+        toks.push(comment_token(c));
+    }
+    write_line(&mut toks, &g.plies, g.start.clone());
+    toks.push(result);
+    out.push_str(&wrap(&toks, 80));
+    out.push('\n');
+    out
+}
+
+fn tag_line(k: &str, v: &str) -> String {
+    format!(
+        "[{k} \"{}\"]\n",
+        v.replace('\\', "\\\\").replace('"', "\\\"")
+    )
+}
+
+/// `}` cannot appear inside a PGN comment.
+fn comment_token(c: &str) -> String {
+    format!("{{{}}}", collapse_ws(&c.replace('}', ")")))
+}
+
+fn write_line(toks: &mut Vec<String>, line: &[Ply], mut board: Board) {
+    let mut need_number = true;
+    for p in line {
+        if let Some(c) = &p.pre_comment {
+            toks.push(comment_token(c));
+            need_number = true;
+        }
+        let n = board.fullmove_number();
+        if board.side_to_move() == cozy_chess::Color::White {
+            toks.push(format!("{n}."));
+        } else if need_number {
+            toks.push(format!("{n}..."));
+        }
+        toks.push(p.san.clone());
+        need_number = false;
+        for nag in &p.nags {
+            toks.push(format!("${nag}"));
+        }
+        if let Some(c) = &p.comment {
+            toks.push(comment_token(c));
+            need_number = true;
+        }
+        for v in &p.variations {
+            toks.push("(".into());
+            write_line(toks, v, board.clone());
+            toks.push(")".into());
+            need_number = true;
+        }
+        board.play(p.mv);
+    }
+}
+
+/// Joins tokens with spaces ("(" and ")" hug their contents) and breaks
+/// lines at `width`; long comments are broken between words.
+fn wrap(toks: &[String], width: usize) -> String {
+    let mut words: Vec<String> = Vec::new();
+    let mut glue_next = false;
+    for t in toks {
+        let glue = glue_next || t == ")";
+        glue_next = t == "(";
+        let parts: Vec<&str> = t.split(' ').collect();
+        for (k, w) in parts.iter().enumerate() {
+            if k == 0 && glue {
+                if let Some(last) = words.last_mut() {
+                    last.push_str(w);
+                    continue;
+                }
+            }
+            words.push((*w).to_string());
+        }
+    }
+    let mut out = String::new();
+    let mut col = 0;
+    for w in words {
+        if col > 0 && col + 1 + w.len() > width {
+            out.push('\n');
+            col = 0;
+        } else if col > 0 {
+            out.push(' ');
+            col += 1;
+        }
+        out.push_str(&w);
+        col += w.len();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -395,13 +586,76 @@ mod tests {
     }
 
     #[test]
-    fn skips_variations_and_handles_nags() {
-        let pgn = "1. e4 (1. d4 d5 (1... Nf6 2. c4) 2. c4) 1... c5 $1 {Sicilian} 2. Nf3 *";
+    fn keeps_variations_as_a_tree() {
+        let pgn =
+            "1. e4 ({Also good:} 1. d4 d5 (1... Nf6 2. c4) 2. c4) 1... c5 $1 {Sicilian} 2. Nf3 *";
         let g = parse_game(pgn).unwrap();
         let sans: Vec<_> = g.plies.iter().map(|p| p.san.as_str()).collect();
         assert_eq!(sans, ["e4", "c5", "Nf3"]);
         assert_eq!(g.plies[1].nags, vec![1]);
         assert_eq!(g.plies[1].comment.as_deref(), Some("Sicilian"));
+        // 1. d4 is an alternative to 1. e4, from the starting position.
+        let v = &g.plies[0].variations[0];
+        assert_eq!(v[0].san, "d4");
+        assert_eq!(v[0].pre_comment.as_deref(), Some("Also good:"));
+        assert_eq!(v[0].fen_before, g.plies[0].fen_before);
+        // 1... Nf6 is an alternative to 1... d5 inside it.
+        assert_eq!(v[1].variations[0][0].san, "Nf6");
+        assert_eq!(v[1].variations[0][1].san, "c4");
+        assert_eq!(v[2].san, "c4");
+    }
+
+    #[test]
+    fn written_pgn_reads_back_the_same() {
+        let pgn = r#"[Event "Test"]
+[White "A"]
+[Black "B"]
+[Annotator "chess-trainer"]
+
+{Start.} 1. e4 ({Also:} 1. d4 d5 (1... Nf6 2. c4 {Indian}) 2. c4) 1... c5 $1
+{Sicilian [%eval 0.31]} 2. Nf3 d6 $6 (2... Nc6 3. d4) 3. d4 1-0
+"#;
+        let g = parse_game(pgn).unwrap();
+        let text = write_game(&g);
+        let back = parse_game(&text).unwrap();
+        assert_eq!(back.plies, g.plies, "{text}");
+        assert_eq!(back.initial_comment, g.initial_comment);
+        assert_eq!(back.result.as_deref(), Some("1-0"));
+        assert!(
+            text.starts_with("[Event \"Test\"]\n[Site \"?\"]\n[Date \"????.??.??\"]"),
+            "{text}"
+        );
+        assert!(text.contains("[Annotator \"chess-trainer\"]"));
+        assert!(
+            text.contains("1. e4 ({Also:} 1. d4 d5 (1... Nf6 2. c4 {Indian}) 2. c4) 1... c5 $1"),
+            "{text}"
+        );
+        assert!(text.lines().all(|l| l.len() <= 80), "{text}");
+    }
+
+    #[test]
+    fn writes_fen_starts_and_black_first_moves() {
+        let pgn = "[FEN \"4k3/8/8/8/8/8/4P3/4K3 b - - 0 7\"]\n7... Kd7 8. e4 *";
+        let g = parse_game(pgn).unwrap();
+        let text = write_game(&g);
+        assert!(
+            text.contains("[SetUp \"1\"]\n[FEN \"4k3/8/8/8/8/8/4P3/4K3 b - - 0 7\"]"),
+            "{text}"
+        );
+        assert!(text.contains("7... Kd7 8. e4 *"), "{text}");
+        assert_eq!(parse_game(&text).unwrap().plies, g.plies);
+    }
+
+    #[test]
+    fn comments_cannot_break_out_and_tags_are_escaped() {
+        let mut g = parse_game("1. e4 *").unwrap();
+        g.plies[0].comment = Some("a } b".into());
+        g.headers.push(("White".into(), "Say \"hi\"".into()));
+        let text = write_game(&g);
+        assert!(text.contains("{a ) b}"), "{text}");
+        assert!(text.contains(r#"[White "Say \"hi\""]"#), "{text}");
+        let back = parse_game(&text).unwrap();
+        assert_eq!(back.header("White"), Some("Say \"hi\""));
     }
 
     #[test]

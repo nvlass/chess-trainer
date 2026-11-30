@@ -59,7 +59,11 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
 - `crates/trainer-core` — library
   - `notation.rs` SAN/UCI via cozy-chess (MIT). cozy-chess encodes castling as
     king-takes-rook internally; never leak that — always go through this module.
-  - `pgn.rs` tags, main line, comments, NAGs; variations parsed but skipped.
+  - `pgn.rs` reader and writer: tags, comments, NAGs and variations as a
+    tree (`Ply::variations` = alternatives to that ply, from its
+    `fen_before`; `pre_comment` for a comment before a variation's first
+    move). `write_game`: Seven Tag Roster first, `SetUp`/`FEN` for custom
+    starts, `}` in comments replaced, wrapped at 80; round-trip tested.
   - `engine.rs` sync UCI client; `Score` is side-to-move POV; bound
     (`lowerbound`/`upperbound`) info lines are ignored.
   - `features.rs` static facts (no evaluation).
@@ -161,7 +165,7 @@ stream only the final explanation.
      side not to move, use the null-move view ("free tempo").
 4. Maia via lc0 (human-likely moves at a rating) — optional engine.
 5. **Local web UI** — first version done (`chess-trainer serve`; promotion
-   picker; `--llm-log`). Open: PGN variations, model selector (8), saved
+   picker; `--llm-log`; variations). Open: saved
    analyses (7).
 6. **Benchmark** — first version done: `chess-trainer bench` runs
    `bench/cases.json` (FEN, mode, user words, `expect`/`forbid`) in fresh
@@ -171,10 +175,24 @@ stream only the final explanation.
    Prices and usage in `bench/README.md`. Verify every expected fact with
    Stockfish before adding a case. Results are committed under
    `bench/results/<date>-<provider>.jsonl` with a summary in bench/README.md.
-7. Saved analyses (late step, after the web UI): store each question with its
-   position, analysis bundle, tool calls and answer; review / revisit them,
-   and re-run a saved question with a different model or engine depth to
-   compare. Bundles must stay `Serialize` (and become `Deserialize`) for this.
+7. **Saved analyses** — PGN is the format, so other viewers (Lichess,
+   En Croissant) show the analysis inline. Done (phase 1): the page keeps a
+   move tree (tries become variations; "Delete move"), each coach answer is
+   attached to its node (💬) and each engine-panel eval to its position;
+   **Save PGN** posts the tree to `/api/pgn/export` (moves re-validated
+   from UCI; comment = `[%eval x]` + original comment + "Coach (model),
+   asked "…": answer" as plain text; `Annotator` tag) and downloads it.
+   Loading it back restores variations and comments.
+   Next, in order: (2) a library: save into the data dir instead of only
+   downloading, a file list / simple index (title, players, date, number of
+   coach notes, last opened), reopen and keep annotating; then (3) virtual
+   folders and search; then (4) the raw material for re-runs: link each
+   note to its `--llm-log` entry (bundle, tool calls, model, cost) by an id,
+   and re-run a saved question with another model or depth to compare.
+   Optional later: a "full review" export (eval for every move, NAGs and the
+   engine's line at mistakes via `review_game`). Not yet checked: which
+   viewers draw an eval graph from `%eval` (try a saved file in Lichess
+   study import and En Croissant).
 8. **Model selector and coach cost control** (next, before 7). Rule: never
    cut an analysis halfway. Limits only ever end the *tool* phase; the answer
    itself always gets its full `max_tokens`. Agreed: record and show costs;

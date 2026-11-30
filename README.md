@@ -141,8 +141,16 @@ $B serve          # then open http://127.0.0.1:8765/  (or: $B with no arguments)
 ```
 
 Load a PGN or set a FEN, step through the game (arrow keys), drag pieces to
-try your own moves (the engine follows; "Back to game" returns), and use the
-coach panel: **Ask**, **Check my plan**, **What's good for White / Black?**.
+try your own moves — they become variations, shown in parentheses in the
+move list (the engine follows; "Back to main line" returns, "Delete move"
+prunes a try) — and use the coach panel: **Ask**, **Check my plan**,
+**What's good for White / Black?**.
+
+**Save PGN** downloads the game with your variations, the engine evaluation
+of every position you looked at (as `[%eval …]`, White's point of view, the
+form Lichess and other viewers read) and each coach answer as a comment on
+the move where you asked (💬 in the move list). Loading that file again
+brings the variations and comments back.
 Tool calls show as chips you can click to see the raw facts the model got.
 The server listens on 127.0.0.1 only and the page and board are embedded in
 the binary. The same `--llm-*` options and environment variables apply.

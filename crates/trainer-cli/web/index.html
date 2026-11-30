@@ -67,6 +67,8 @@ main {
 #moves .mv.cur { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 #moves .mv.offmv { color: var(--off); }
 #moves .mv.offmv.cur { background: var(--off-soft); }
+#moves .var { color: var(--muted); }
+#moves .cmt { color: var(--muted); font-size: 12px; font-style: italic; }
 #offline { display: none; margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: var(--off-soft); color: var(--off); font-size: 13px; }
 #offline button { margin-left: 8px; font-size: 12px; padding: 2px 8px; }
 #lines .line { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); font-size: 14px; }
@@ -132,6 +134,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
   <button id="btnPgn">Load PGN…</button>
   <button id="btnFen">Set FEN…</button>
   <button id="btnNew">New game</button>
+  <button id="btnSave" title="Download the game with your side lines, engine evaluations and coach answers">Save PGN</button>
   <select id="gameSel" hidden></select>
   <span id="gameTitle"></span>
   <span class="grow"></span>
@@ -151,7 +154,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
         <button id="flip" title="Flip board (f)">⇅</button>
         <span class="status" id="status"></span>
       </div>
-      <div id="offline">You are off the game line. <button id="backToGame">Back to game</button></div>
+      <div id="offline">You are in a side line (kept as a variation). <button id="backToGame">Back to main line</button><button id="deleteMove" title="Remove this move and everything after it">Delete move</button></div>
     </div>
   </section>
 
@@ -295,26 +298,39 @@ const $ = id => document.getElementById(id)
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
 // --- state -------------------------------------------------------------
-// game: the loaded line; side: moves the user tried from game ply `base`.
+// The game is a move tree. Each node: {san, uci, fen_after, comment,
+// pre_comment, nags, notes (coach answers asked here), eval_white (engine
+// panel), children, parent}. children[0] continues the line; the others are
+// variations. The root holds the start position (and notes asked there).
 const S = {
-  games: [], game: {title: "", start_fen: START, plies: []},
-  ply: 0, side: null, legal: null, busy: false, seq: 0,
+  games: [], game: {title: "", start_fen: START, headers: [], result: null, initial_comment: null},
+  root: null, cur: null, legal: null, busy: false, seq: 0,
 }
-const fenAtPly = k => k === 0 ? S.game.start_fen : S.game.plies[k - 1].fen_after
-function currentFen() {
-  if (S.side && S.side.idx > 0) return S.side.moves[S.side.idx - 1].fen_after
-  return fenAtPly(S.side ? S.side.base : S.ply)
+function mkNode(parent, m) {
+  return {san: m.san, uci: m.uci, fen_after: m.fen_after, comment: m.comment || null,
+          pre_comment: m.pre_comment || null, nags: m.nags || [], notes: [], eval_white: null,
+          children: [], parent}
 }
-function lastMoveUci() {
-  if (S.side && S.side.idx > 0) return S.side.moves[S.side.idx - 1].uci
-  const k = S.side ? S.side.base : S.ply
-  return k > 0 ? S.game.plies[k - 1].uci : null
+// A line from the server: [ply, …], each ply with `variations` (alternatives to it).
+function attachLine(parent, line) {
+  let p = parent
+  for (const x of line) {
+    const n = mkNode(p, x); p.children.push(n)
+    for (const v of x.variations || []) attachLine(p, v)
+    p = n
+  }
 }
+const isMain = n => n.parent === null || (n.parent.children[0] === n && isMain(n.parent))
+// The last main-line node on the way to `n` (where its side line branches off).
+function branchPoint(n) { let p = n; while (!isMain(p)) p = p.parent; return p }
+function pathTo(n) { const out = []; for (let p = n; p.parent; p = p.parent) out.unshift(p); return out }
+const currentFen = () => S.cur.fen_after
+const lastMoveUci = () => S.cur.uci || null
 function pathUci() {
-  const base = S.side ? S.side.base : S.ply
-  const g = S.game.plies.slice(0, base).map(p => p.uci)
-  const off = S.side ? S.side.moves.slice(0, S.side.idx).map(m => m.uci) : []
-  return {moves: g.concat(off), game_moves: g.length}
+  const path = pathTo(S.cur)
+  let game = 0
+  while (game < path.length && path[game].parent.children[0] === path[game]) game++
+  return {moves: path.map(n => n.uci), game_moves: game}
 }
 
 // --- api -----------------------------------------------------------------
@@ -363,15 +379,10 @@ board.enableMoveInput(event => {
 })
 
 function playMove(mv) {
-  const entry = {uci: mv.uci, san: mv.san, fen_after: mv.fen_after}
-  if (S.side) {
-    S.side.moves = S.side.moves.slice(0, S.side.idx)
-    S.side.moves.push(entry); S.side.idx++
-  } else if (S.ply < S.game.plies.length && S.game.plies[S.ply].uci === mv.uci) {
-    S.ply++
-  } else {
-    S.side = {base: S.ply, moves: [entry], idx: 1}
-  }
+  // An existing continuation is followed; anything else becomes a new line.
+  let n = S.cur.children.find(c => c.uci === mv.uci)
+  if (!n) { n = mkNode(S.cur, mv); S.cur.children.push(n) }
+  S.cur = n
   refresh(false)
 }
 
@@ -382,7 +393,7 @@ async function refresh(animate = true) {
   const last = lastMoveUci()
   if (last) { board.addMarker(MARKER_TYPE.square, last.slice(0, 2)); board.addMarker(MARKER_TYPE.square, last.slice(2, 4)) }
   renderMoves()
-  $("offline").style.display = S.side ? "block" : "none"
+  $("offline").style.display = isMain(S.cur) ? "none" : "block"
   const seq = ++S.seq
   try {
     const legal = await api("/api/legal", {fen})
@@ -402,7 +413,7 @@ async function refresh(animate = true) {
 }
 
 async function analyse(seq = S.seq) {
-  const fen = currentFen()
+  const fen = currentFen(), at = S.cur
   $("evalText").textContent = "thinking…"
   try {
     const r = await api("/api/analyse", {fen, lines: 3})
@@ -410,6 +421,8 @@ async function analyse(seq = S.seq) {
     // Skipped by the server because a newer position was asked for (e.g. from
     // another tab); still current here, so ask again.
     if (r.skipped) return analyse(seq)
+    // Saved with the game as [%eval …] (White's point of view).
+    if (at.parent && r.lines[0]) at.eval_white = r.lines[0].eval_white
     $("evalText").textContent = r.lines.length ? r.lines[0].eval_text : ""
     $("lines").innerHTML = ""
     for (const l of r.lines) {
@@ -436,44 +449,62 @@ function fmtEval(e) {
 
 // --- move list -------------------------------------------------------------
 function moveNo(fen) { const p = fen.split(" "); return {n: +p[5], white: p[1] === "w"} }
+// Engine/clock commands are for programs; the list shows the words.
+const commentText = c => (c || "").replace(/\[%[^\]]*\]/g, "").trim()
 function renderMoves() {
   const box = $("moves"); box.innerHTML = ""
-  const add = (fenBefore, san, cur, off, onclick, forceNum) => {
-    const {n, white} = moveNo(fenBefore)
-    if (white || forceNum) { const s = document.createElement("span"); s.className = "num"; s.textContent = white ? `${n}.` : `${n}…`; box.append(s) }
-    const m = document.createElement("span"); m.className = "mv" + (cur ? " cur" : "") + (off ? " offmv" : ""); m.textContent = san
-    m.onclick = onclick; box.append(m, " ")
+  const addMove = (into, n, forceNum) => {
+    if (n.pre_comment) { const c = document.createElement("span"); c.className = "cmt"; c.textContent = commentText(n.pre_comment); into.append(c, " ") }
+    const {n: no, white} = moveNo(n.parent.fen_after)
+    if (white || forceNum) { const s = document.createElement("span"); s.className = "num"; s.textContent = white ? `${no}.` : `${no}…`; into.append(s) }
+    const m = document.createElement("span")
+    m.className = "mv" + (n === S.cur ? " cur" : "") + (isMain(n) ? "" : " offmv")
+    m.textContent = n.san + (n.notes.length ? " 💬" : "")
+    if (n.notes.length) m.title = `${n.notes.length} coach answer${n.notes.length > 1 ? "s" : ""} here; saved with the PGN`
+    m.onclick = () => { S.cur = n; refresh() }
+    into.append(m, " ")
+    const c = commentText(n.comment)
+    if (c) { const s = document.createElement("span"); s.className = "cmt"; s.title = c; s.textContent = c.length > 140 ? c.slice(0, 140) + "…" : c; into.append(s, " ") }
+    return !!c
   }
-  const plies = S.game.plies
-  const upto = S.side ? S.side.base : plies.length
-  for (let k = 0; k < upto; k++) {
-    add(fenAtPly(k), plies[k].san, !S.side && S.ply === k + 1, false, () => { S.side = null; S.ply = k + 1; refresh() }, k === 0)
+  // A line: follow children[0]; each move's alternatives go in parentheses after it.
+  const addLine = (into, from, forceNum) => {
+    let p = from, force = forceNum
+    while (p.children.length) {
+      const [main, ...alts] = p.children
+      force = addMove(into, main, force)
+      for (const a of alts) {
+        const v = document.createElement("span"); v.className = "var"
+        v.append("(")
+        addMove(v, a, true); addLine(v, a, commentText(a.comment) !== "")
+        v.append(")"); into.append(v, " ")
+        force = true
+      }
+      p = main
+    }
   }
-  if (S.side) {
-    S.side.moves.forEach((m, i) => {
-      const before = i === 0 ? fenAtPly(S.side.base) : S.side.moves[i - 1].fen_after
-      add(before, m.san, S.side.idx === i + 1, true, () => { S.side.idx = i + 1; refresh() }, i === 0)
-    })
-  }
+  addLine(box, S.root, true)
   if (!box.childNodes.length) box.innerHTML = '<span class="hint">No moves yet.</span>'
   box.querySelector(".cur")?.scrollIntoView({block: "nearest"})
 }
 
 function step(d) {
-  if (S.side) {
-    const i = S.side.idx + d
-    if (i < 0) { S.ply = S.side.base; S.side = null }
-    else if (i === 0 && d < 0) { S.ply = S.side.base; S.side = null }
-    else S.side.idx = Math.min(i, S.side.moves.length)
-  } else S.ply = Math.max(0, Math.min(S.game.plies.length, S.ply + d))
+  if (d < 0 && S.cur.parent) S.cur = S.cur.parent
+  else if (d > 0 && S.cur.children.length) S.cur = S.cur.children[0]
   refresh()
 }
-$("first").onclick = () => { S.side = null; S.ply = 0; refresh() }
+$("first").onclick = () => { S.cur = S.root; refresh() }
 $("prev").onclick = () => step(-1)
 $("next").onclick = () => step(1)
-$("last").onclick = () => { if (S.side) S.side.idx = S.side.moves.length; else S.ply = S.game.plies.length; refresh() }
+$("last").onclick = () => { while (S.cur.children.length) S.cur = S.cur.children[0]; refresh() }
 $("flip").onclick = () => board.setOrientation(board.getOrientation() === COLOR.white ? COLOR.black : COLOR.white)
-$("backToGame").onclick = () => { S.ply = S.side.base; S.side = null; refresh() }
+$("backToGame").onclick = () => { S.cur = branchPoint(S.cur); refresh() }
+$("deleteMove").onclick = () => {
+  const n = S.cur, p = n.parent
+  if (!p || isMain(n)) return
+  p.children = p.children.filter(c => c !== n)
+  S.cur = p; refresh()
+}
 document.addEventListener("keydown", e => {
   if (S.promoting || ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.target.closest("dialog")) return
   if (e.key === "ArrowLeft") step(-1)
@@ -489,8 +520,12 @@ $("btnAnalyse").onclick = () => analyse()
 
 // --- loading games -----------------------------------------------------------
 function setGame(g) {
-  S.game = g; S.ply = 0; S.side = null
-  $("gameTitle").textContent = g.title || ""
+  S.game = {title: g.title || "", start_fen: g.start_fen, headers: g.headers || [],
+            result: g.result || null, initial_comment: g.initial_comment || null}
+  S.root = {fen_after: g.start_fen, uci: null, san: null, notes: [], children: [], parent: null}
+  attachLine(S.root, g.plies || [])
+  S.cur = S.root
+  $("gameTitle").textContent = S.game.title
   refresh()
 }
 $("btnNew").onclick = () => { $("gameSel").hidden = true; setGame({title: "", start_fen: START, plies: []}) }
@@ -518,6 +553,42 @@ $("fenDlg").addEventListener("close", async () => {
     setGame({title: "", start_fen: r.fen, plies: []})
   } catch (e) { alertMsg(e.message) }
 })
+// The tree as the export endpoint wants it: a main line whose moves carry
+// their alternatives, each alternative continuing with its own main line.
+function nodeOut(n) {
+  return {uci: n.uci, comment: n.comment, pre_comment: n.pre_comment, nags: n.nags,
+          eval_white: n.eval_white, notes: n.notes, variations: []}
+}
+function lineOut(from) {
+  const out = []
+  let p = from
+  while (p.children.length) {
+    const [main, ...alts] = p.children
+    const o = nodeOut(main)
+    o.variations = alts.map(a => [nodeOut(a), ...lineOut(a)])
+    out.push(o); p = main
+  }
+  return out
+}
+function fileName() {
+  const tag = k => (S.game.headers.find(([h]) => h.toLowerCase() === k) || [])[1]
+  const w = tag("white"), b = tag("black")
+  const base = w && b && w !== "?" ? `${w}-${b}` : `analysis-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "")}`
+  return base.replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(0, 80) + ".pgn"
+}
+$("btnSave").onclick = async () => {
+  try {
+    const r = await api("/api/pgn/export", {
+      start_fen: S.game.start_fen, headers: S.game.headers, result: S.game.result,
+      initial_comment: S.game.initial_comment, initial_notes: S.root.notes, plies: lineOut(S.root),
+    })
+    const a = document.createElement("a")
+    a.href = URL.createObjectURL(new Blob([r.pgn], {type: "application/x-chess-pgn"}))
+    a.download = fileName(); a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  } catch (e) { alertMsg(`Save PGN: ${e.message}`) }
+}
+
 $("creditsLink").onclick = e => { e.preventDefault(); $("creditsDlg").showModal() }
 
 // --- coach -------------------------------------------------------------------
@@ -547,6 +618,7 @@ async function coach(mode, side) {
   setBusy(true)
   let answer = "", lastChip = null
   const body = {start_fen: S.game.start_fen, ...pathUci(), title: S.game.title, mode, side, text}
+  const at = S.cur
   try {
     const r = await fetch("/api/coach", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})
     if (!r.ok) { const v = await r.json().catch(() => ({})); throw new Error(v.error || `HTTP ${r.status}`) }
@@ -564,6 +636,10 @@ async function coach(mode, side) {
         meta.textContent = `${data.model.split("/").pop()} · ${usageText(data)}` +
           (data.truncated ? " · cut off at the token limit: restart with a larger --llm-max-tokens (or CHESS_TRAINER_LLM_MAX_TOKENS)" : "")
         showSpent(data.spent_usd, data.spent_incomplete)
+        if (!data.empty && answer.trim()) {
+          at.notes.push({model: data.model, mode: mode === "explore" ? `explore ${side}` : mode, question: text, answer})
+          renderMoves()
+        }
         if (data.empty) {
           c.classList.add("err")
           ans.textContent = `The model returned no answer text (finish reason: ${data.finish_reason || "none"}), ` +

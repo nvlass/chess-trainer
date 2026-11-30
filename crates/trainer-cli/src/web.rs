@@ -181,6 +181,7 @@ pub fn serve(
         .route("/", get(|| async { serve_asset("index.html") }))
         .route("/api/info", get(info))
         .route("/api/pgn", post(load_pgn))
+        .route("/api/pgn/export", post(export_pgn))
         .route("/api/legal", post(legal))
         .route("/api/analyse", post(analyse))
         .route("/api/coach", post(coach))
@@ -553,6 +554,34 @@ struct PgnReq {
     pgn: String,
 }
 
+/// A move-tree node for the page: the move with the position after it.
+fn node_json(board: &Board, p: &pgn::Ply) -> Value {
+    let mut after = board.clone();
+    after.play(p.mv);
+    let variations: Vec<Value> = p
+        .variations
+        .iter()
+        .map(|v| line_json(board.clone(), v))
+        .collect();
+    json!({
+        "san": p.san, "uci": p.uci, "fen_after": after.to_string(),
+        "comment": p.comment, "pre_comment": p.pre_comment, "nags": p.nags,
+        "variations": variations,
+    })
+}
+
+fn line_json(mut board: Board, line: &[pgn::Ply]) -> Value {
+    Value::Array(
+        line.iter()
+            .map(|p| {
+                let n = node_json(&board, p);
+                board.play(p.mv);
+                n
+            })
+            .collect(),
+    )
+}
+
 async fn load_pgn(Json(r): Json<PgnReq>) -> Response {
     let games = match pgn::parse_games(&r.pgn) {
         Ok(g) => g,
@@ -561,19 +590,173 @@ async fn load_pgn(Json(r): Json<PgnReq>) -> Response {
     let games: Vec<Value> = games
         .iter()
         .map(|g| {
-            let mut b = g.start.clone();
-            let plies: Vec<Value> = g
-                .plies
-                .iter()
-                .map(|p| {
-                    b.play(p.mv);
-                    json!({"san": p.san, "uci": p.uci, "fen_after": b.to_string(), "comment": p.comment})
-                })
-                .collect();
-            json!({"title": g.title(), "start_fen": g.start.to_string(), "result": g.result, "plies": plies})
+            json!({
+                "title": g.title(), "start_fen": g.start.to_string(), "result": g.result,
+                "headers": g.headers, "initial_comment": g.initial_comment,
+                "plies": line_json(g.start.clone(), &g.plies),
+            })
         })
         .collect();
     Json(json!({ "games": games })).into_response()
+}
+
+/// A coach exchange attached to a move, written into its comment.
+#[derive(Deserialize)]
+struct NoteReq {
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    question: String,
+    answer: String,
+}
+
+#[derive(Deserialize)]
+struct NodeReq {
+    uci: String,
+    #[serde(default)]
+    comment: Option<String>,
+    #[serde(default)]
+    pre_comment: Option<String>,
+    #[serde(default)]
+    nags: Vec<u16>,
+    /// White's point of view, as the engine panel shows it.
+    #[serde(default)]
+    eval_white: Option<Value>,
+    #[serde(default)]
+    notes: Vec<NoteReq>,
+    #[serde(default)]
+    variations: Vec<Vec<NodeReq>>,
+}
+
+#[derive(Deserialize)]
+struct ExportReq {
+    start_fen: String,
+    #[serde(default)]
+    headers: Vec<(String, String)>,
+    #[serde(default)]
+    result: Option<String>,
+    #[serde(default)]
+    initial_comment: Option<String>,
+    /// Coach answers asked at the start position.
+    #[serde(default)]
+    initial_notes: Vec<NoteReq>,
+    plies: Vec<NodeReq>,
+}
+
+/// Drops `[%eval …]` commands, replaced by a fresh one.
+fn without_eval(c: &str) -> String {
+    let mut out = String::new();
+    let mut rest = c;
+    while let Some(i) = rest.find("[%eval") {
+        out.push_str(&rest[..i]);
+        rest = rest[i..].find(']').map_or("", |j| &rest[i + j + 1..]);
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `[%eval 0.31]` / `[%eval #-3]`, White's point of view.
+fn eval_command(e: &Value) -> Option<String> {
+    if let Some(m) = e.get("mate_in").and_then(Value::as_i64) {
+        return Some(format!("[%eval #{m}]"));
+    }
+    e.get("pawns")
+        .and_then(Value::as_f64)
+        .map(|p| format!("[%eval {p:.2}]"))
+}
+
+/// Coach answers are Markdown; PGN viewers show plain text.
+fn plain(md: &str) -> String {
+    md.lines()
+        .map(|l| {
+            let l = l.trim_start_matches('#').trim();
+            l.replace("**", "").replace("__", "").replace('`', "")
+        })
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn note_text(n: &NoteReq) -> String {
+    let model = n.model.rsplit('/').next().unwrap_or(&n.model);
+    let who = if model.is_empty() {
+        "Coach".to_string()
+    } else {
+        format!("Coach ({model})")
+    };
+    let asked = match (n.mode.as_str(), n.question.trim()) {
+        ("" | "ask", "") => String::new(),
+        ("" | "ask", q) => format!(", asked \"{}\"", plain(q)),
+        (m, "") => format!(", {m}"),
+        (m, q) => format!(", {m}: \"{}\"", plain(q)),
+    };
+    format!("{who}{asked}: {}", plain(&n.answer))
+}
+
+fn build_line(mut board: Board, nodes: &[NodeReq]) -> Result<Vec<pgn::Ply>, String> {
+    let mut out = Vec::new();
+    for n in nodes {
+        let mv = notation::parse_move(&board, &n.uci)
+            .map_err(|e| format!("move {} in {}: {e}", n.uci, board))?;
+        let mut p = pgn::Ply::new(&board, mv);
+        let mut parts: Vec<String> = Vec::new();
+        let eval = n.eval_white.as_ref().and_then(eval_command);
+        let comment = n.comment.as_deref().map(|c| match eval {
+            Some(_) => without_eval(c),
+            None => c.trim().to_string(),
+        });
+        parts.extend(eval);
+        parts.extend(comment.filter(|c| !c.is_empty()));
+        parts.extend(n.notes.iter().map(note_text));
+        p.comment = (!parts.is_empty()).then(|| parts.join(" "));
+        p.pre_comment = n.pre_comment.clone().filter(|c| !c.trim().is_empty());
+        p.nags = n.nags.clone();
+        p.variations = n
+            .variations
+            .iter()
+            .map(|v| build_line(board.clone(), v))
+            .collect::<Result<_, _>>()?;
+        board.play(mv);
+        out.push(p);
+    }
+    Ok(out)
+}
+
+/// The page's move tree (with coach notes and evals) as PGN text.
+async fn export_pgn(Json(r): Json<ExportReq>) -> Response {
+    let start = match parse_fen(&r.start_fen) {
+        Ok(b) => b,
+        Err(e) => return bad(e),
+    };
+    let plies = match build_line(start.clone(), &r.plies) {
+        Ok(p) => p,
+        Err(e) => return bad(e),
+    };
+    let mut headers: Vec<(String, String)> = r
+        .headers
+        .into_iter()
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("Annotator"))
+        .collect();
+    headers.push((
+        "Annotator".into(),
+        "chess-trainer (Stockfish + LLM coach)".into(),
+    ));
+    let initial: Vec<String> = r
+        .initial_comment
+        .into_iter()
+        .filter(|c| !c.trim().is_empty())
+        .chain(r.initial_notes.iter().map(note_text))
+        .collect();
+    let g = pgn::Game {
+        headers,
+        start,
+        plies,
+        result: r.result,
+        initial_comment: (!initial.is_empty()).then(|| initial.join(" ")),
+    };
+    Json(json!({"pgn": pgn::write_game(&g)})).into_response()
 }
 
 fn parse_fen(fen: &str) -> Result<Board, String> {
@@ -868,4 +1051,91 @@ async fn forget(State(app): State<Shared>, Json(_): Json<Value>) -> Json<Value> 
         s.forget();
     }
     Json(json!({"ok": true}))
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn evals_use_whites_point_of_view_in_lichess_form() {
+        assert_eq!(
+            eval_command(&json!({"pawns": 0.314})).as_deref(),
+            Some("[%eval 0.31]")
+        );
+        assert_eq!(
+            eval_command(&json!({"pawns": -1.5})).as_deref(),
+            Some("[%eval -1.50]")
+        );
+        assert_eq!(
+            eval_command(&json!({"mate_in": -3})).as_deref(),
+            Some("[%eval #-3]")
+        );
+        assert_eq!(eval_command(&json!({})), None);
+    }
+
+    #[test]
+    fn markdown_answers_become_one_plain_paragraph() {
+        assert_eq!(
+            plain("### Plan\n**1. d4** is best.\n\n- `Nf3` next"),
+            "Plan 1. d4 is best. - Nf3 next"
+        );
+    }
+
+    #[test]
+    fn the_page_tree_exports_with_notes_evals_and_variations() {
+        let req: ExportReq = serde_json::from_value(json!({
+            "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            "headers": [["White", "Me"]],
+            "plies": [
+                {"uci": "e2e4", "eval_white": {"pawns": 0.31},
+                 "notes": [{"model": "accounts/fireworks/models/glm-5p3-flash", "mode": "ask",
+                            "question": "Why e4?", "answer": "It **frees** the bishop."}],
+                 "variations": [[{"uci": "d2d4"}, {"uci": "d7d5"}]]},
+                {"uci": "e7e5", "comment": "Symmetric."}
+            ]
+        }))
+        .unwrap();
+        let start: Board = req.start_fen.parse().unwrap();
+        let plies = build_line(start.clone(), &req.plies).unwrap();
+        let g = pgn::Game {
+            headers: req.headers,
+            start,
+            plies,
+            result: None,
+            initial_comment: None,
+        };
+        let text = pgn::write_game(&g);
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains(
+                "1. e4 {[%eval 0.31] Coach (glm-5p3-flash), asked \"Why e4?\": It frees the bishop.}"
+            ),
+            "{text}"
+        );
+        assert!(flat.contains("(1. d4 d5) 1... e5 {Symmetric.} *"), "{text}");
+        let back = pgn::parse_game(&text).unwrap();
+        assert_eq!(back.plies[0].variations[0][1].san, "d5");
+    }
+
+    #[test]
+    fn a_fresh_eval_replaces_one_already_in_the_comment() {
+        assert_eq!(
+            without_eval("[%eval 0.20] Good move. [%clk 0:01:00]"),
+            "Good move. [%clk 0:01:00]"
+        );
+        let nodes: Vec<NodeReq> = serde_json::from_value(json!([
+            {"uci": "e2e4", "comment": "[%eval 0.20] Old.", "eval_white": {"pawns": 0.35}}
+        ]))
+        .unwrap();
+        let p = build_line(Board::default(), &nodes).unwrap();
+        assert_eq!(p[0].comment.as_deref(), Some("[%eval 0.35] Old."));
+    }
+
+    #[test]
+    fn illegal_moves_from_the_page_are_refused() {
+        let start = Board::default();
+        let nodes: Vec<NodeReq> = serde_json::from_value(json!([{"uci": "e2e5"}])).unwrap();
+        assert!(build_line(start, &nodes).is_err());
+    }
 }
