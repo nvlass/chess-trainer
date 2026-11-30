@@ -18,3 +18,7 @@ serde_json.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 trainer-llm = { version = "0.1.0", path = "../trainer-llm" }
+serde = { workspace = true }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
+tokio-stream = "0.1"

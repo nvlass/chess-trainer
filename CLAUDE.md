@@ -9,13 +9,18 @@ explains it. MIT-licensed Rust workspace. See README.md for user-facing docs.
   lines, loose pieces, pins) must come from `trainer-core`. LLM output may only
   interpret the user's intent and narrate tool results. New "smart" behaviour
   goes into tools, not prompts.
-- **No GPL code or dependencies.** The project is MIT. Avoid python-chess,
-  shakmaty, chessground, lichess piece sets under GPL, Staunty pieces
-  (CC BY-NC-SA). Stockfish is used only as a separate process over UCI — never
+- **Libraries with MIT-compatible licences preferred.** The project is MIT;
+  prefer permissive dependencies (MIT, Apache-2.0, BSD, ISC, Zlib). Copyleft
+  code (GPL/LGPL/AGPL: python-chess, shakmaty, chessground) would change the
+  licence of the binary, so it needs a very good reason and a discussion
+  first. Stockfish (GPL) is used only as a separate process over UCI — never
   bundled or linked. Check the licence of every new crate
   (`cargo metadata --format-version 1 | jq -r '.packages[].license' | sort -u`).
-- Keep it self-contained: one binary per OS; the future web UI is embedded in
-  the binary, no build step for the page.
+- **Artwork** may be CC BY or CC BY-SA with credit in `NOTICE` and the web
+  UI's credits (the pieces are cm-chessboard's `standard.svg`, CC BY-SA 3.0).
+  No non-commercial licences (Staunty pieces, CC BY-NC-SA).
+- Keep it self-contained: one binary per OS; the web UI is embedded in the
+  binary, no build step for the page.
 
 ## Commands
 
@@ -26,6 +31,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt
 target/release/chess-trainer review examples/opera.pgn
 target/release/chess-trainer study examples/opera.pgn
+target/release/chess-trainer serve            # http://127.0.0.1:8765/
 target/release/chess-trainer bench --llm-model … --price-in 0.15 --price-out 0.60   # see bench/README.md
 ```
 
@@ -70,7 +76,15 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     Mode instructions go in the user turn (not the system prompt) so all
     modes share one conversation.
   - `bench.rs` benchmark cases and literal answer checks.
-- `crates/trainer-cli` — `chess-trainer` binary (clap). `--json` prints the
+- `crates/trainer-cli` — `chess-trainer` binary (clap).
+  - `web.rs` + `web/index.html`: `serve` — axum on 127.0.0.1, sync engine and
+    coach behind `spawn_blocking` (engine locked per tool call, so the engine
+    panel works while the model writes); coach streams SSE events
+    (`status`, `tool_call`, `tool_result`, `text`, `done`, `error`). Host
+    header check + JSON-only bodies stop other sites from using the key.
+    The page has no chess logic: `/api/legal` returns legal moves with SAN
+    and resulting FEN. `web/vendor/cm-chessboard` is a vendored subset
+    (see its VERSION); every served file is listed in `ASSETS`. `--json` prints the
   exact shape tools will return. `study` has `ask <text>`, `plan <idea>`,
   `explore [white|black] [text]`, `forget`.
 
@@ -115,7 +129,8 @@ stream only the final explanation.
    - "what's good here for White/Black": group candidates into *ideas*; for the
      side not to move, use the null-move view ("free tempo").
 4. Maia via lc0 (human-likely moves at a rating) — optional engine.
-5. Local web UI: axum + one static page using cm-chessboard (MIT), embedded.
+5. **Local web UI** — first version done (`chess-trainer serve`). Open:
+   promotion choice (auto-queen now), PGN variations, saving analyses (7).
 6. **Benchmark** — first version done: `chess-trainer bench` runs
    `bench/cases.json` (FEN, mode, user words, `expect`/`forbid`) in fresh
    sessions; `trainer-llm/src/bench.rs` checks answers literally, incl.

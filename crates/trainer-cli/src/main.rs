@@ -1,3 +1,5 @@
+mod web;
+
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use std::io::{self, BufRead, Write};
@@ -38,7 +40,7 @@ struct Cli {
 }
 
 /// OpenAI-compatible endpoint used by `ask` in `study`.
-#[derive(clap::Args)]
+#[derive(clap::Args, Clone)]
 struct LlmArgs {
     /// Base URL of an OpenAI-compatible API (without /chat/completions).
     #[arg(
@@ -118,6 +120,12 @@ enum Cmd {
         /// Start from a FEN instead of a game.
         #[arg(long)]
         fen: Option<String>,
+    },
+    /// Local web UI: board, engine lines and the coach in the browser.
+    Serve {
+        /// Port on 127.0.0.1.
+        #[arg(long, default_value_t = 8765)]
+        port: u16,
     },
     /// Run benchmark cases against the configured model and check the answers.
     Bench {
@@ -257,6 +265,7 @@ fn main() -> Result<()> {
             let mut a = analyzer(&cli)?;
             study(&mut a, game, start, !cli.ascii, &cli.llm)?;
         }
+        Cmd::Serve { port } => web::serve(analyzer(&cli)?, cli.llm.clone(), *port)?,
         Cmd::Bench {
             cases,
             only,

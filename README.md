@@ -5,9 +5,9 @@ a position, say what you were thinking — and get an answer grounded in
 Stockfish, explained in words.
 
 > **Status:** early. The engine, notation, PGN and position-feature layers work
-> and are tested; the LLM coach (`ask`, `plan`, `explore` in `study`,
-> OpenAI-compatible backends) is in. The web UI comes next. See
-> [Roadmap](#roadmap).
+> and are tested; the LLM coach (`ask`, `plan`, `explore`) runs in the terminal
+> (`study`) and in a local web UI (`serve`), with OpenAI-compatible backends.
+> See [Roadmap](#roadmap).
 
 ## Design rule
 
@@ -90,6 +90,19 @@ $B study examples/opera.pgn
 Both modes send a pre-computed analysis (engine lines, threats, features) with
 the question, so the model needs few or no tool calls.
 
+### Web UI
+
+```sh
+$B serve          # then open http://127.0.0.1:8765/
+```
+
+Load a PGN or set a FEN, step through the game (arrow keys), drag pieces to
+try your own moves (the engine follows; "Back to game" returns), and use the
+coach panel: **Ask**, **Check my plan**, **What's good for White / Black?**.
+Tool calls show as chips you can click to see the raw facts the model got.
+The server listens on 127.0.0.1 only and the page and board are embedded in
+the binary. The same `--llm-*` options and environment variables apply.
+
 For a local `llama-server`, use `--llm-url http://localhost:8080/v1` (no key
 needed for `http://`). `--llm-verbose` shows tool results.
 
@@ -125,9 +138,9 @@ and skip themselves when none is installed.
 - [ ] Anthropic provider (the trait is ready)
 - [x] Modes: "check my plan" and "what's good here", with pre-computed bundles
 - [ ] Maia (via lc0) for human-likely moves at a given rating
-- [ ] Local web UI: `axum` server + single static page with
-      [cm-chessboard](https://github.com/shaack/cm-chessboard) (MIT), embedded
-      in the binary. Piece set: choose one with a permissive licence.
+- [x] Local web UI: `chess-trainer serve` — `axum` server + one static page
+      with [cm-chessboard](https://github.com/shaack/cm-chessboard) (MIT),
+      embedded in the binary
 - [ ] PGN side variations, PGN export of annotated games
 - [ ] Release binaries per OS from CI
 - [x] A small benchmark: positions + "I was thinking…" notes, run per backend
@@ -138,7 +151,11 @@ and skip themselves when none is installed.
 
 ## Licensing
 
-MIT. Dependencies are permissively licensed. Stockfish (GPLv3) is **not**
-bundled or linked: it runs as a separate process and is spoken to over the UCI
-protocol. The popular GPL chess libraries (python-chess, shakmaty,
-chessground) are deliberately avoided.
+Code: MIT. Dependencies are permissively licensed (MIT-compatible licences
+preferred). Stockfish (GPLv3) is **not** bundled or linked: it runs as a
+separate process and is spoken to over the UCI protocol. The popular GPL chess
+libraries (python-chess, shakmaty, chessground) are avoided.
+
+The web UI embeds [cm-chessboard](https://github.com/shaack/cm-chessboard)
+(MIT). Its chess piece artwork is **CC BY-SA 3.0** (Cburnett and Rfc1394 via
+Wikimedia Commons, modified by shaack); see [NOTICE](NOTICE).

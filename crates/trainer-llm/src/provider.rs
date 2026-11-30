@@ -84,7 +84,7 @@ pub struct ChatResponse {
     pub usage: Option<Usage>,
 }
 
-pub trait Provider {
+pub trait Provider: Send {
     fn name(&self) -> String;
 
     /// One complete, non-streamed turn.

@@ -181,10 +181,10 @@ mod tests {
     use super::*;
     use crate::provider::{ChatResponse, ToolCall};
     use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     /// (streamed, tool_choice, message count) per request.
-    type Log = Rc<RefCell<Vec<(bool, ToolChoice, usize)>>>;
+    type Log = Arc<Mutex<Vec<(bool, ToolChoice, usize)>>>;
 
     /// Replays canned responses and records what it was sent.
     struct Scripted {
@@ -195,7 +195,8 @@ mod tests {
     impl Scripted {
         fn next(&self, streamed: bool, req: &ChatRequest) -> Result<ChatResponse, LlmError> {
             self.log
-                .borrow_mut()
+                .lock()
+                .unwrap()
                 .push((streamed, req.tool_choice, req.messages.len()));
             let mut r = self.replies.borrow_mut();
             if r.is_empty() {
@@ -246,7 +247,7 @@ mod tests {
     }
 
     fn session(replies: Vec<ChatResponse>) -> (Session, Log) {
-        let log = Rc::new(RefCell::new(Vec::new()));
+        let log = Arc::new(Mutex::new(Vec::new()));
         let p = Scripted {
             replies: RefCell::new(replies),
             log: log.clone(),
@@ -281,7 +282,7 @@ mod tests {
         assert_eq!(ran, vec![r#"judge_move {"move":"Nf3"}"#]);
         // system, user | +assistant(tool call), tool result
         assert_eq!(
-            *log.borrow(),
+            *log.lock().unwrap(),
             vec![(false, ToolChoice::Auto, 2), (true, ToolChoice::Auto, 4)]
         );
         assert!(matches!(&s.messages()[3], Message::Tool { call_id, .. } if call_id == "a"));
@@ -313,7 +314,7 @@ mod tests {
             .ask("?".into(), &mut |_, _| "{}".into(), &mut |_| {})
             .unwrap();
         assert_eq!(answer, "");
-        let choices: Vec<ToolChoice> = log.borrow().iter().map(|l| l.1).collect();
+        let choices: Vec<ToolChoice> = log.lock().unwrap().iter().map(|l| l.1).collect();
         assert_eq!(
             choices,
             vec![ToolChoice::Auto, ToolChoice::Auto, ToolChoice::None]

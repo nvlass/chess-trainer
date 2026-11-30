@@ -1,0 +1,24 @@
+chess-trainer
+Copyright (c) the chess-trainer authors. Licensed under the MIT License
+(see LICENSE). This notice lists third-party material included in the
+source tree and in the chess-trainer binary.
+
+cm-chessboard 8.15.8 (crates/trainer-cli/web/vendor/cm-chessboard)
+  https://github.com/shaack/cm-chessboard
+  Copyright (c) 2017 Stefan Haack. MIT License (see the LICENSE file there).
+
+Chess piece artwork (cm-chessboard assets/pieces/standard.svg)
+  Copies of the standard SVG chess pieces from Wikimedia Commons,
+  https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces/Standard
+  Authors: Cburnett (https://en.wikipedia.org/wiki/User:Cburnett) and
+  Rfc1394 (https://en.wikipedia.org/wiki/User:Rfc1394); modified by
+  Stefan Haack (shaack) for cm-chessboard.
+  License: Creative Commons Attribution-ShareAlike 3.0 Unported
+  (CC BY-SA 3.0), https://creativecommons.org/licenses/by-sa/3.0/
+  The artwork remains under CC BY-SA 3.0; the MIT License of this project
+  does not apply to it. Adaptations of the artwork must be shared under the
+  same licence.
+
+Stockfish (not included)
+  chess-trainer talks to a separately installed Stockfish over the UCI
+  protocol. Stockfish is GPLv3 and is neither bundled nor linked.

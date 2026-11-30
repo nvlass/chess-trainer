@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess Trainer</title>
+<link rel="stylesheet" href="/vendor/cm-chessboard/assets/chessboard.css">
+<link rel="stylesheet" href="/vendor/cm-chessboard/assets/extensions/markers/markers.css">
+<link rel="stylesheet" href="/vendor/cm-chessboard/assets/extensions/arrows/arrows.css">
+<style>
+:root {
+  --bg: #f6f5f2; --panel: #ffffff; --text: #1f2328; --muted: #6a6f76;
+  --line: #dedbd4; --accent: #2f6f4f; --accent-soft: #e3efe8; --off: #8a5a12;
+  --off-soft: #f6ecdc; --bad: #a12a2a; --chip: #eeece7; --code: #f1efea;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #17191c; --panel: #202327; --text: #e6e6e3; --muted: #9aa0a6;
+    --line: #34383d; --accent: #6fbf94; --accent-soft: #23362c; --off: #e0ad5b;
+    --off-soft: #3a3021; --bad: #f08080; --chip: #2b2f34; --code: #2a2d31;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #17191c; --panel: #202327; --text: #e6e6e3; --muted: #9aa0a6;
+  --line: #34383d; --accent: #6fbf94; --accent-soft: #23362c; --off: #e0ad5b;
+  --off-soft: #3a3021; --bad: #f08080; --chip: #2b2f34; --code: #2a2d31;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+header {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel);
+}
+header h1 { font-size: 16px; margin: 0 12px 0 0; }
+header .grow { flex: 1; }
+#gameTitle { color: var(--muted); font-size: 13px; }
+button, select, input, textarea {
+  font: inherit; color: var(--text); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 6px;
+}
+button { padding: 5px 10px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+main {
+  display: grid; gap: 16px; padding: 16px;
+  grid-template-columns: minmax(280px, 560px) minmax(300px, 1fr);
+  max-width: 1400px; margin: 0 auto;
+}
+@media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; display: flex; gap: 8px; align-items: center; }
+.panel h2 .grow { flex: 1; }
+#board { width: 100%; aspect-ratio: 1; }
+.nav { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+.nav .status { margin-left: auto; color: var(--muted); font-size: 13px; }
+.side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+#moves { max-height: 180px; overflow-y: auto; line-height: 1.9; }
+#moves .num { color: var(--muted); margin: 0 2px 0 6px; }
+#moves .mv { padding: 1px 4px; border-radius: 4px; cursor: pointer; }
+#moves .mv:hover { background: var(--chip); }
+#moves .mv.cur { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+#moves .mv.offmv { color: var(--off); }
+#moves .mv.offmv.cur { background: var(--off-soft); }
+#offline { display: none; margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: var(--off-soft); color: var(--off); font-size: 13px; }
+#offline button { margin-left: 8px; font-size: 12px; padding: 2px 8px; }
+#lines .line { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); font-size: 14px; }
+#lines .line:first-child { border-top: 0; }
+#lines .ev { font-weight: 600; font-variant-numeric: tabular-nums; }
+#lines .pv { color: var(--muted); overflow-wrap: anywhere; }
+#lines .pv b { color: var(--text); font-weight: 600; }
+#evalText { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+.coachbar { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+#question { width: 100%; min-height: 60px; padding: 8px; resize: vertical; }
+#log { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; margin-top: 10px; }
+#log:empty { display: none; }
+.msg { padding: 8px 10px; border-radius: 8px; overflow-wrap: anywhere; }
+.msg.user { background: var(--chip); align-self: flex-end; max-width: 90%; }
+.msg.user .mode { font-size: 12px; color: var(--muted); }
+.msg.coach { border: 1px solid var(--line); }
+.msg.coach .meta { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.msg.err { color: var(--bad); border-color: var(--bad); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.chip { font-size: 12px; background: var(--chip); border-radius: 10px; padding: 1px 8px; cursor: pointer; }
+.chip pre { display: none; }
+.chip.open { border-radius: 6px; width: 100%; cursor: default; }
+.chip.open pre { display: block; white-space: pre-wrap; font-size: 11px; margin: 4px 0; max-height: 240px; overflow: auto; }
+.answer p { margin: 0 0 8px; }
+.answer ul, .answer ol { margin: 0 0 8px; padding-left: 20px; }
+.answer h3, .answer h4 { margin: 8px 0 4px; font-size: 15px; }
+.answer code { background: var(--code); padding: 0 3px; border-radius: 3px; }
+.answer pre { background: var(--code); padding: 6px; border-radius: 6px; overflow-x: auto; font-size: 12px; }
+.answer table { border-collapse: collapse; margin: 0 0 8px; font-size: 13px; }
+.answer td, .answer th { border: 1px solid var(--line); padding: 2px 6px; }
+footer { text-align: center; color: var(--muted); font-size: 12px; padding: 8px 16px 20px; }
+footer a { color: var(--muted); }
+dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; max-width: min(640px, calc(100vw - 32px)); }
+dialog::backdrop { background: rgba(0,0,0,.4); }
+dialog textarea { width: 100%; min-height: 200px; font-family: ui-monospace, monospace; font-size: 12px; padding: 6px; }
+dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; flex-wrap: wrap; }
+.credits p { margin: 0 0 10px; font-size: 14px; }
+.credits a { color: var(--accent); }
+.hint { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Chess Trainer</h1>
+  <button id="btnPgn">Load PGN…</button>
+  <button id="btnFen">Set FEN…</button>
+  <button id="btnNew">New game</button>
+  <select id="gameSel" hidden></select>
+  <span id="gameTitle"></span>
+  <span class="grow"></span>
+  <span class="hint" id="info"></span>
+</header>
+
+<main>
+  <section>
+    <div class="panel">
+      <div id="board"></div>
+      <div class="nav">
+        <button id="first" title="Start (Home)">⏮</button>
+        <button id="prev" title="Back (←)">◀</button>
+        <button id="next" title="Forward (→)">▶</button>
+        <button id="last" title="End (End)">⏭</button>
+        <button id="flip" title="Flip board (f)">⇅</button>
+        <span class="status" id="status"></span>
+      </div>
+      <div id="offline">You are off the game line. <button id="backToGame">Back to game</button></div>
+    </div>
+  </section>
+
+  <section class="side">
+    <div class="panel">
+      <h2>Engine <span class="grow"></span>
+        <label class="hint"><input type="checkbox" id="autoEngine" checked> auto</label>
+        <button id="btnAnalyse">Analyse</button>
+      </h2>
+      <div id="evalText"></div>
+      <div id="lines"><span class="hint">Drag pieces to try moves; the engine follows.</span></div>
+    </div>
+
+    <div class="panel">
+      <h2>Moves</h2>
+      <div id="moves"><span class="hint">No moves yet.</span></div>
+    </div>
+
+    <div class="panel">
+      <h2>Coach <span class="grow"></span><button id="btnForget" title="Start a new conversation">Forget</button></h2>
+      <textarea id="question" placeholder="Ask about this position, or describe your plan (“I was thinking Bxf6 and then Rxd7…”)"></textarea>
+      <div class="coachbar">
+        <button class="primary" id="btnAsk">Ask</button>
+        <button id="btnPlan" title="Check your plan against the engine">Check my plan</button>
+        <button id="btnExploreW">What's good for White?</button>
+        <button id="btnExploreB">What's good for Black?</button>
+      </div>
+      <div id="log"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  Stockfish does the chess; the language model only explains it.
+  · <a href="#" id="creditsLink">Credits &amp; licences</a>
+</footer>
+
+<dialog id="pgnDlg">
+  <form method="dialog">
+    <p><b>Load a PGN</b> — paste it or pick a file.</p>
+    <textarea id="pgnText" placeholder="[Event &quot;…&quot;]&#10;1. e4 e5 2. Nf3 …"></textarea>
+    <div class="row">
+      <input type="file" id="pgnFile" accept=".pgn,text/plain">
+      <span class="grow"></span>
+      <button value="cancel">Cancel</button>
+      <button class="primary" id="pgnOk" value="ok">Load</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="fenDlg">
+  <form method="dialog">
+    <p><b>Set up a position</b> (FEN)</p>
+    <input id="fenText" style="width:100%;padding:6px" placeholder="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1">
+    <div class="row">
+      <button value="cancel">Cancel</button>
+      <button class="primary" value="ok">Set</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="creditsDlg" class="credits">
+  <form method="dialog">
+    <p><b>Credits &amp; licences</b></p>
+    <p>chess-trainer is MIT-licensed.</p>
+    <p>Board: <a href="https://github.com/shaack/cm-chessboard" target="_blank" rel="noopener">cm-chessboard</a>
+      by Stefan Haack, MIT License (<a href="/vendor/cm-chessboard/LICENSE" target="_blank">licence text</a>).</p>
+    <p>Chess pieces: the standard SVG pieces from
+      <a href="https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces/Standard" target="_blank" rel="noopener">Wikimedia Commons</a>
+      by <a href="https://en.wikipedia.org/wiki/User:Cburnett" target="_blank" rel="noopener">Cburnett</a> and
+      <a href="https://en.wikipedia.org/wiki/User:Rfc1394" target="_blank" rel="noopener">Rfc1394</a>,
+      modified by Stefan Haack for cm-chessboard. Licensed under
+      <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>.</p>
+    <p>Engine: <span id="engineName">Stockfish</span>, GPLv3, runs as a separate program; it is not part of chess-trainer.</p>
+    <div class="row"><button class="primary" value="ok">Close</button></div>
+  </form>
+</dialog>
+
+<script type="module">
+import {Chessboard, FEN, INPUT_EVENT_TYPE, COLOR} from "/vendor/cm-chessboard/src/Chessboard.js"
+import {Markers, MARKER_TYPE} from "/vendor/cm-chessboard/src/extensions/markers/Markers.js"
+import {Arrows, ARROW_TYPE} from "/vendor/cm-chessboard/src/extensions/arrows/Arrows.js"
+
+const $ = id => document.getElementById(id)
+const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+// --- state -------------------------------------------------------------
+// game: the loaded line; side: moves the user tried from game ply `base`.
+const S = {
+  games: [], game: {title: "", start_fen: START, plies: []},
+  ply: 0, side: null, legal: null, busy: false, seq: 0,
+}
+const fenAtPly = k => k === 0 ? S.game.start_fen : S.game.plies[k - 1].fen_after
+function currentFen() {
+  if (S.side && S.side.idx > 0) return S.side.moves[S.side.idx - 1].fen_after
+  return fenAtPly(S.side ? S.side.base : S.ply)
+}
+function lastMoveUci() {
+  if (S.side && S.side.idx > 0) return S.side.moves[S.side.idx - 1].uci
+  const k = S.side ? S.side.base : S.ply
+  return k > 0 ? S.game.plies[k - 1].uci : null
+}
+function pathUci() {
+  const base = S.side ? S.side.base : S.ply
+  const g = S.game.plies.slice(0, base).map(p => p.uci)
+  const off = S.side ? S.side.moves.slice(0, S.side.idx).map(m => m.uci) : []
+  return {moves: g.concat(off), game_moves: g.length}
+}
+
+// --- api -----------------------------------------------------------------
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: body === undefined ? {} : {"Content-Type": "application/json"},
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const v = await r.json().catch(() => ({error: `HTTP ${r.status}`}))
+  if (!r.ok || v.error) throw new Error(v.error || `HTTP ${r.status}`)
+  return v
+}
+
+// --- board ---------------------------------------------------------------
+const board = new Chessboard($("board"), {
+  position: START,
+  assetsUrl: "/vendor/cm-chessboard/assets/",
+  style: {cssClass: "default", showCoordinates: true, pieces: {file: "pieces/standard.svg"}, animationDuration: 200},
+  extensions: [{class: Markers, props: {autoMarkers: MARKER_TYPE.frame}}, {class: Arrows}],
+})
+
+board.enableMoveInput(event => {
+  if (!S.legal) return false
+  switch (event.type) {
+    case INPUT_EVENT_TYPE.moveInputStarted:
+      return S.legal.moves.some(m => m.from === event.squareFrom)
+    case INPUT_EVENT_TYPE.validateMoveInput: {
+      const cands = S.legal.moves.filter(m => m.from === event.squareFrom && m.to === event.squareTo)
+      if (!cands.length) return false
+      // Promotions: queen (under-promotion via the move list is not offered yet).
+      const mv = cands.find(m => m.uci.length === 4 || m.uci.endsWith("q")) || cands[0]
+      setTimeout(() => playMove(mv), 0)
+      return true
+    }
+  }
+  return true
+})
+
+function playMove(mv) {
+  const entry = {uci: mv.uci, san: mv.san, fen_after: mv.fen_after}
+  if (S.side) {
+    S.side.moves = S.side.moves.slice(0, S.side.idx)
+    S.side.moves.push(entry); S.side.idx++
+  } else if (S.ply < S.game.plies.length && S.game.plies[S.ply].uci === mv.uci) {
+    S.ply++
+  } else {
+    S.side = {base: S.ply, moves: [entry], idx: 1}
+  }
+  refresh(false)
+}
+
+async function refresh(animate = true) {
+  const fen = currentFen()
+  await board.setPosition(fen, animate)
+  board.removeMarkers(); board.removeArrows()
+  const last = lastMoveUci()
+  if (last) { board.addMarker(MARKER_TYPE.square, last.slice(0, 2)); board.addMarker(MARKER_TYPE.square, last.slice(2, 4)) }
+  renderMoves()
+  $("offline").style.display = S.side ? "block" : "none"
+  const seq = ++S.seq
+  try {
+    const legal = await api("/api/legal", {fen})
+    if (seq !== S.seq) return
+    S.legal = legal
+    const st = legal.status === "checkmate" ? `checkmate — ${legal.side_to_move} is mated`
+      : legal.status === "draw" ? "draw" : `${legal.side_to_move} to move`
+    $("status").textContent = st
+  } catch (e) { $("status").textContent = e.message }
+  if ($("autoEngine").checked) analyse(seq)
+  else { $("lines").innerHTML = ""; $("evalText").textContent = "" }
+}
+
+async function analyse(seq = S.seq) {
+  const fen = currentFen()
+  $("evalText").textContent = "thinking…"
+  try {
+    const r = await api("/api/analyse", {fen, lines: 3})
+    if (seq !== S.seq) return
+    $("evalText").textContent = r.lines.length ? r.lines[0].eval_text : ""
+    $("lines").innerHTML = ""
+    for (const l of r.lines) {
+      const d = document.createElement("div"); d.className = "line"
+      const ev = document.createElement("span"); ev.className = "ev"; ev.textContent = fmtEval(l.eval_white)
+      const pv = document.createElement("span"); pv.className = "pv"
+      const [first, ...rest] = l.line.split(" (")[0].split(" ")
+      const b = document.createElement("b"); b.textContent = first
+      pv.append(b, " " + rest.join(" "))
+      pv.title = `depth ${l.depth}`
+      d.append(ev, pv); $("lines").append(d)
+    }
+    board.removeArrows()
+    if (r.lines[0]?.first_uci) board.addArrow(ARROW_TYPE.info, r.lines[0].first_uci.slice(0, 2), r.lines[0].first_uci.slice(2, 4))
+  } catch (e) {
+    if (seq === S.seq) { $("evalText").textContent = ""; $("lines").textContent = e.message }
+  }
+}
+
+function fmtEval(e) {
+  if (e.mate_in !== undefined) return e.mate_in === 0 ? "#" : (e.mate_in > 0 ? `#${e.mate_in}` : `#-${-e.mate_in}`)
+  const p = e.pawns; return (p > 0 ? "+" : "") + p.toFixed(2)
+}
+
+// --- move list -------------------------------------------------------------
+function moveNo(fen) { const p = fen.split(" "); return {n: +p[5], white: p[1] === "w"} }
+function renderMoves() {
+  const box = $("moves"); box.innerHTML = ""
+  const add = (fenBefore, san, cur, off, onclick, forceNum) => {
+    const {n, white} = moveNo(fenBefore)
+    if (white || forceNum) { const s = document.createElement("span"); s.className = "num"; s.textContent = white ? `${n}.` : `${n}…`; box.append(s) }
+    const m = document.createElement("span"); m.className = "mv" + (cur ? " cur" : "") + (off ? " offmv" : ""); m.textContent = san
+    m.onclick = onclick; box.append(m, " ")
+  }
+  const plies = S.game.plies
+  const upto = S.side ? S.side.base : plies.length
+  for (let k = 0; k < upto; k++) {
+    add(fenAtPly(k), plies[k].san, !S.side && S.ply === k + 1, false, () => { S.side = null; S.ply = k + 1; refresh() }, k === 0)
+  }
+  if (S.side) {
+    S.side.moves.forEach((m, i) => {
+      const before = i === 0 ? fenAtPly(S.side.base) : S.side.moves[i - 1].fen_after
+      add(before, m.san, S.side.idx === i + 1, true, () => { S.side.idx = i + 1; refresh() }, i === 0)
+    })
+  }
+  if (!box.childNodes.length) box.innerHTML = '<span class="hint">No moves yet.</span>'
+  box.querySelector(".cur")?.scrollIntoView({block: "nearest"})
+}
+
+function step(d) {
+  if (S.side) {
+    const i = S.side.idx + d
+    if (i < 0) { S.ply = S.side.base; S.side = null }
+    else if (i === 0 && d < 0) { S.ply = S.side.base; S.side = null }
+    else S.side.idx = Math.min(i, S.side.moves.length)
+  } else S.ply = Math.max(0, Math.min(S.game.plies.length, S.ply + d))
+  refresh()
+}
+$("first").onclick = () => { S.side = null; S.ply = 0; refresh() }
+$("prev").onclick = () => step(-1)
+$("next").onclick = () => step(1)
+$("last").onclick = () => { if (S.side) S.side.idx = S.side.moves.length; else S.ply = S.game.plies.length; refresh() }
+$("flip").onclick = () => board.setOrientation(board.getOrientation() === COLOR.white ? COLOR.black : COLOR.white)
+$("backToGame").onclick = () => { S.ply = S.side.base; S.side = null; refresh() }
+document.addEventListener("keydown", e => {
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.target.closest("dialog")) return
+  if (e.key === "ArrowLeft") step(-1)
+  else if (e.key === "ArrowRight") step(1)
+  else if (e.key === "Home") $("first").onclick()
+  else if (e.key === "End") $("last").onclick()
+  else if (e.key === "f") $("flip").onclick()
+  else return
+  e.preventDefault()
+})
+$("autoEngine").onchange = () => { if ($("autoEngine").checked) analyse() }
+$("btnAnalyse").onclick = () => analyse()
+
+// --- loading games -----------------------------------------------------------
+function setGame(g) {
+  S.game = g; S.ply = 0; S.side = null
+  $("gameTitle").textContent = g.title || ""
+  refresh()
+}
+$("btnNew").onclick = () => { $("gameSel").hidden = true; setGame({title: "", start_fen: START, plies: []}) }
+$("btnPgn").onclick = () => $("pgnDlg").showModal()
+$("pgnFile").onchange = async e => { const f = e.target.files[0]; if (f) $("pgnText").value = await f.text() }
+$("pgnDlg").addEventListener("close", async () => {
+  if ($("pgnDlg").returnValue !== "ok") return
+  try {
+    const r = await api("/api/pgn", {pgn: $("pgnText").value})
+    if (!r.games.length) throw new Error("no games found")
+    S.games = r.games
+    const sel = $("gameSel"); sel.innerHTML = ""
+    r.games.forEach((g, i) => { const o = document.createElement("option"); o.value = i; o.textContent = `${i + 1}. ${g.title}`; sel.append(o) })
+    sel.hidden = r.games.length < 2
+    setGame(r.games[0])
+  } catch (e) { alertMsg(`PGN: ${e.message}`) }
+})
+$("gameSel").onchange = e => setGame(S.games[+e.target.value])
+$("btnFen").onclick = () => { $("fenText").value = currentFen(); $("fenDlg").showModal() }
+$("fenDlg").addEventListener("close", async () => {
+  if ($("fenDlg").returnValue !== "ok") return
+  try {
+    const r = await api("/api/legal", {fen: $("fenText").value.trim()})
+    $("gameSel").hidden = true
+    setGame({title: "", start_fen: r.fen, plies: []})
+  } catch (e) { alertMsg(e.message) }
+})
+$("creditsLink").onclick = e => { e.preventDefault(); $("creditsDlg").showModal() }
+
+// --- coach -------------------------------------------------------------------
+function alertMsg(text) {
+  const d = document.createElement("div"); d.className = "msg coach err"; d.textContent = text
+  $("log").prepend(d)
+}
+function setBusy(b) {
+  S.busy = b
+  for (const id of ["btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnForget"]) $(id).disabled = b
+}
+
+async function coach(mode, side) {
+  const text = $("question").value.trim()
+  if ((mode === "ask" || mode === "plan") && !text) { $("question").focus(); return }
+  const label = {ask: "Ask", plan: "Check my plan", explore: `What's good for ${side === "white" ? "White" : "Black"}?`}[mode]
+  const u = document.createElement("div"); u.className = "msg user"
+  const ml = document.createElement("div"); ml.className = "mode"; ml.textContent = `${label} · ${moveLabel()}`
+  u.append(ml); if (text) u.append(document.createTextNode(text))
+  const c = document.createElement("div"); c.className = "msg coach"
+  const chips = document.createElement("div"); chips.className = "chips"
+  const ans = document.createElement("div"); ans.className = "answer"
+  const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = "…"
+  c.append(chips, ans, meta)
+  $("log").prepend(c); $("log").prepend(u)
+  $("question").value = ""
+  setBusy(true)
+  let answer = "", lastChip = null
+  const body = {start_fen: S.game.start_fen, ...pathUci(), title: S.game.title, mode, side, text}
+  try {
+    const r = await fetch("/api/coach", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})
+    if (!r.ok) { const v = await r.json().catch(() => ({})); throw new Error(v.error || `HTTP ${r.status}`) }
+    await readSse(r, (ev, data) => {
+      if (ev === "status") meta.textContent = data.message
+      else if (ev === "tool_call") {
+        const ch = document.createElement("span"); ch.className = "chip"
+        ch.textContent = `${data.name} ${short(data.arguments)}`
+        const pre = document.createElement("pre"); ch.append(pre)
+        ch.onclick = () => ch.classList.toggle("open")
+        chips.append(ch); lastChip = pre; meta.textContent = `calling ${data.name}…`
+      } else if (ev === "tool_result") { if (lastChip) lastChip.textContent = pretty(data.result) }
+      else if (ev === "text") { answer += data.text; ans.innerHTML = md(answer); meta.textContent = "writing…" }
+      else if (ev === "done") {
+        meta.textContent = `${data.model.split(" @ ")[0].split("/").pop()} ·${data.prompt_tokens} + ${data.completion_tokens} tokens` +
+          (data.truncated ? " · cut off at the token limit" : "")
+      } else if (ev === "error") { c.classList.add("err"); meta.textContent = data.message }
+    })
+  } catch (e) { c.classList.add("err"); meta.textContent = e.message }
+  setBusy(false)
+}
+function moveLabel() {
+  const fen = currentFen(); const {n, white} = moveNo(fen)
+  return `move ${n}, ${white ? "White" : "Black"} to move`
+}
+const short = a => { try { const o = JSON.parse(a); return Object.values(o).filter(v => v !== null && v !== "").join(" · ") } catch { return a } }
+const pretty = s => { try { return JSON.stringify(JSON.parse(s), null, 1) } catch { return s } }
+
+async function readSse(res, on) {
+  const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = ""
+  for (;;) {
+    const {value, done} = await reader.read()
+    if (done) break
+    buf += dec.decode(value, {stream: true})
+    let i
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const block = buf.slice(0, i); buf = buf.slice(i + 2)
+      let ev = "message", data = ""
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) ev = line.slice(6).trim()
+        else if (line.startsWith("data:")) data += line.slice(5).trimStart()
+      }
+      if (data) { try { on(ev, JSON.parse(data)) } catch (e) { console.warn(e) } }
+    }
+  }
+}
+
+$("btnAsk").onclick = () => coach("ask")
+$("btnPlan").onclick = () => coach("plan")
+$("btnExploreW").onclick = () => coach("explore", "white")
+$("btnExploreB").onclick = () => coach("explore", "black")
+$("btnForget").onclick = async () => { await api("/api/forget", {}); $("log").innerHTML = "" }
+$("question").addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) coach("ask") })
+
+// Minimal, safe Markdown: escape first, then bold/italic/code, lists, headings, tables.
+function md(src) {
+  const esc = s => s.replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]))
+  const inline = s => esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<i>$2</i>")
+  const out = []; let list = null, para = [], table = []
+  const flush = () => {
+    if (para.length) { out.push(`<p>${para.map(inline).join("<br>")}</p>`); para = [] }
+    if (list) { out.push(`<${list.tag}>${list.items.map(i => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`); list = null }
+    if (table.length) {
+      const rows = table.filter(r => !/^\s*\|?\s*:?-{2,}/.test(r))
+      out.push("<table>" + rows.map((r, i) => "<tr>" + r.replace(/^\s*\||\|\s*$/g, "").split("|")
+        .map(c => i === 0 ? `<th>${inline(c.trim())}</th>` : `<td>${inline(c.trim())}</td>`).join("") + "</tr>").join("") + "</table>")
+      table = []
+    }
+  }
+  for (const line of src.split("\n")) {
+    let m
+    if (/^\s*\|.*\|\s*$/.test(line)) { if (!table.length) flush(); table.push(line); continue }
+    if (table.length) flush()
+    if (!line.trim()) { flush(); continue }
+    if ((m = line.match(/^#{1,6}\s+(.*)/))) { flush(); out.push(`<h4>${inline(m[1])}</h4>`); continue }
+    if ((m = line.match(/^\s*[-*•]\s+(.*)/))) { if (para.length || (list && list.tag !== "ul")) flush(); list = list || {tag: "ul", items: []}; list.items.push(m[1]); continue }
+    // Numbered lines stay text: "13. Rxd7 …" is a move number, not a list.
+    if (list) flush()
+    para.push(line)
+  }
+  flush()
+  return out.join("")
+}
+
+// --- start -------------------------------------------------------------------
+api("/api/info").then(i => {
+  $("info").textContent = `${i.engine}${i.model ? " · " + i.model.split("/").pop() : " · no LLM model set"}`
+  $("engineName").textContent = i.engine
+}).catch(() => {})
+refresh()
+</script>
+</body>
+</html>
