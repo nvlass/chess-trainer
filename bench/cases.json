@@ -143,5 +143,20 @@
       "Qg5"
     ],
     "note": "Free-form, no bundle: the model must call judge_move/test_line itself to find 4...Qg5."
+  },
+  {
+    "id": "fxe5-recapture-ask",
+    "fen": "r2qr1k1/ppbn2pp/2p1p3/2Ppp3/1P3P2/3QPN2/PB4PP/R4RK1 w - - 0 16",
+    "context": "A game position (user-supplied FEN)",
+    "mode": "ask",
+    "text": "After fxe5 I was thinking of taking back with the knight so that I keep the bishops on the board, whichever they capture with. Perhaps also play Rb1.",
+    "expect": [
+      "a5"
+    ],
+    "forbid": [
+      "White is winning",
+      "White is clearly better"
+    ],
+    "note": "Real report: the model said +6. fxe5 Nxe5 Nxe5 / fxe5 Bxe5 Nxe5 are +6 only because Black's recapture loses a piece (e5: 3 attackers, 2 defenders); Black plays 16...a5 and it is about equal. Rb1 is ambiguous (Rab1/Rfb1); 17.Rab1 is about -0.95."
   }
 ]

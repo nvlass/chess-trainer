@@ -55,12 +55,14 @@ static ASSETS: &[(&str, &[u8])] = &[
     asset!("vendor/cm-chessboard/src/lib/Utils.js"),
     asset!("vendor/cm-chessboard/src/extensions/markers/Markers.js"),
     asset!("vendor/cm-chessboard/src/extensions/arrows/Arrows.js"),
+    asset!("vendor/cm-chessboard/src/extensions/promotion-dialog/PromotionDialog.js"),
     asset!("vendor/cm-chessboard/assets/chessboard.css"),
     asset!("vendor/cm-chessboard/assets/pieces/standard.svg"),
     asset!("vendor/cm-chessboard/assets/extensions/markers/markers.css"),
     asset!("vendor/cm-chessboard/assets/extensions/markers/markers.svg"),
     asset!("vendor/cm-chessboard/assets/extensions/arrows/arrows.css"),
     asset!("vendor/cm-chessboard/assets/extensions/arrows/arrows.svg"),
+    asset!("vendor/cm-chessboard/assets/extensions/promotion-dialog/promotion-dialog.css"),
 ];
 
 fn content_type(path: &str) -> &'static str {

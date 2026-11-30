@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/vendor/cm-chessboard/assets/chessboard.css">
 <link rel="stylesheet" href="/vendor/cm-chessboard/assets/extensions/markers/markers.css">
 <link rel="stylesheet" href="/vendor/cm-chessboard/assets/extensions/arrows/arrows.css">
+<link rel="stylesheet" href="/vendor/cm-chessboard/assets/extensions/promotion-dialog/promotion-dialog.css">
 <style>
 :root {
   --bg: #f6f5f2; --panel: #ffffff; --text: #1f2328; --muted: #6a6f76;
@@ -214,6 +215,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
 import {Chessboard, FEN, INPUT_EVENT_TYPE, COLOR} from "/vendor/cm-chessboard/src/Chessboard.js"
 import {Markers, MARKER_TYPE} from "/vendor/cm-chessboard/src/extensions/markers/Markers.js"
 import {Arrows, ARROW_TYPE} from "/vendor/cm-chessboard/src/extensions/arrows/Arrows.js"
+import {PromotionDialog, PROMOTION_DIALOG_RESULT_TYPE} from "/vendor/cm-chessboard/src/extensions/promotion-dialog/PromotionDialog.js"
 
 const $ = id => document.getElementById(id)
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
@@ -258,7 +260,7 @@ const board = new Chessboard($("board"), {
   position: START,
   assetsUrl: "/vendor/cm-chessboard/assets/",
   style: {cssClass: "default", showCoordinates: true, pieces: {file: "pieces/standard.svg"}, animationDuration: 200},
-  extensions: [{class: Markers, props: {autoMarkers: MARKER_TYPE.frame}}, {class: Arrows}],
+  extensions: [{class: Markers, props: {autoMarkers: MARKER_TYPE.frame}}, {class: Arrows}, {class: PromotionDialog}],
 })
 
 board.enableMoveInput(event => {
@@ -269,10 +271,18 @@ board.enableMoveInput(event => {
     case INPUT_EVENT_TYPE.validateMoveInput: {
       const cands = S.legal.moves.filter(m => m.from === event.squareFrom && m.to === event.squareTo)
       if (!cands.length) return false
-      // Promotions: queen (under-promotion via the move list is not offered yet).
-      const mv = cands.find(m => m.uci.length === 4 || m.uci.endsWith("q")) || cands[0]
-      setTimeout(() => playMove(mv), 0)
-      return true
+      if (cands.length === 1) { setTimeout(() => playMove(cands[0]), 0); return true }
+      // Promotion: one candidate per piece (e7e8q, e7e8r, …). Let the user pick;
+      // the pawn stays put until a piece is chosen, cancel leaves the board as it was.
+      const color = S.legal.side_to_move === "white" ? COLOR.white : COLOR.black
+      S.promoting = true
+      board.showPromotionDialog(event.squareTo, color, result => {
+        S.promoting = false
+        if (result.type !== PROMOTION_DIALOG_RESULT_TYPE.pieceSelected) return
+        const mv = cands.find(m => m.uci.endsWith(result.piece.charAt(1)))
+        if (mv) playMove(mv)
+      })
+      return false
     }
   }
   return true
@@ -383,7 +393,7 @@ $("last").onclick = () => { if (S.side) S.side.idx = S.side.moves.length; else S
 $("flip").onclick = () => board.setOrientation(board.getOrientation() === COLOR.white ? COLOR.black : COLOR.white)
 $("backToGame").onclick = () => { S.ply = S.side.base; S.side = null; refresh() }
 document.addEventListener("keydown", e => {
-  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.target.closest("dialog")) return
+  if (S.promoting || ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.target.closest("dialog")) return
   if (e.key === "ArrowLeft") step(-1)
   else if (e.key === "ArrowRight") step(1)
   else if (e.key === "Home") $("first").onclick()

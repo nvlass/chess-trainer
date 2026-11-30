@@ -132,3 +132,33 @@ fn explore_bundle_for_the_side_not_to_move_uses_a_free_move() {
         free.lines[0].line
     );
 }
+
+/// A user's line where the opponent's reply is a blunder: the final eval
+/// (+6) is not the value of the plan, and the tool must say so.
+#[test]
+fn test_line_warns_when_the_opponent_blunders_in_the_users_line() {
+    let Some(mut a) = analyzer() else { return };
+    let b: Board = "r2qr1k1/ppbn2pp/2p1p3/2Ppp3/1P3P2/3QPN2/PB4PP/R4RK1 w - - 0 16"
+        .parse()
+        .unwrap();
+    let v: Value = serde_json::from_str(&run(
+        &mut a,
+        &b,
+        "test_line",
+        r#"{"moves":"fxe5 Nxe5 Nxe5"}"#,
+    ))
+    .unwrap();
+    assert!(v["eval_white"]["pawns"].as_f64().unwrap() > 3.0, "{v}");
+    let w = v["warning"].as_str().expect("warning");
+    assert!(w.starts_with("16... Nxe5 by Black is a blunder"), "{w}");
+    assert_eq!(v["move_checks"][0]["played"], "16. fxe5");
+    assert_eq!(v["move_checks"][1]["verdict"], "blunder");
+    // A sound line gets no warning.
+    let v: Value =
+        serde_json::from_str(&run(&mut a, &b, "test_line", r#"{"moves":"fxe5"}"#)).unwrap();
+    assert!(v["warning"].is_null(), "{v}");
+    // "Rb1" is ambiguous here, not illegal.
+    let v: Value =
+        serde_json::from_str(&run(&mut a, &b, "test_line", r#"{"moves":"Rb1"}"#)).unwrap();
+    assert!(v["error"].as_str().unwrap().contains("Rab1, Rfb1"), "{v}");
+}

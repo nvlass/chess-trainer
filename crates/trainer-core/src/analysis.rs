@@ -89,11 +89,29 @@ pub struct MoveJudgement {
     pub material_after_best_line: MaterialBalance,
 }
 
+/// One move of a tested line, compared with the engine's choice there.
+#[derive(Debug, Clone, Serialize)]
+pub struct LineMoveCheck {
+    /// With its move number: `16... Nxe5`.
+    pub played: String,
+    pub side: &'static str,
+    /// The engine's move in that position.
+    pub engine_move: String,
+    /// Pawns lost against the engine's move (0 when it is the engine's move).
+    pub loss_pawns: f64,
+    pub verdict: Verdict,
+}
+
 /// Result of playing a user-proposed sequence and asking the engine about it.
 #[derive(Debug, Clone, Serialize)]
 pub struct LineTest {
     pub start_fen: String,
     pub line: String,
+    /// Present when a move of the line (by either side) is a mistake: the
+    /// final eval then depends on that move and is not the value of the plan.
+    pub warning: Option<String>,
+    /// Every move of the line judged against the engine's choice.
+    pub move_checks: Vec<LineMoveCheck>,
     /// `line` and `continuation` spelled out in words (first moves).
     pub line_in_words: Vec<String>,
     pub continuation_in_words: Vec<String>,
@@ -278,12 +296,16 @@ impl Analyzer {
     /// Play a line (SAN/UCI text) from `board` and evaluate where it leads.
     pub fn test_line(&mut self, board: &Board, line: &str) -> Result<LineTest, AnalysisError> {
         let (moves, end) = notation::parse_line(board, line)?;
-        let (start_score, start_line, _) = self.position_score(board)?;
+        let (start_score, start_line, start_moves) = self.position_score(board)?;
         let (end_score, continuation, cont_moves) = self.position_score(&end)?;
         let eval_white = end_score.white_pov(end.side_to_move());
         let start_eval_white = start_score.white_pov(board.side_to_move());
+        let (move_checks, warning) =
+            self.check_line_moves(board, &moves, (start_score, start_moves), end_score)?;
         Ok(LineTest {
             start_fen: board.to_string(),
+            warning,
+            move_checks,
             line: notation::format_line(board, &moves),
             line_in_words: notation::line_in_words(board, &moves),
             continuation_in_words: notation::line_in_words(&end, &cont_moves),
@@ -299,6 +321,87 @@ impl Analyzer {
             material_end: material_balance(&end),
             material_after_continuation: material_after(&end, &cont_moves),
         })
+    }
+
+    /// Judge each move of a line against the engine's choice in that
+    /// position. `first` is the start position's score and line, `end_score`
+    /// the final position's (both side-to-move POV, already searched).
+    fn check_line_moves(
+        &mut self,
+        board: &Board,
+        moves: &[Move],
+        first: (Score, Vec<Move>),
+        end_score: Score,
+    ) -> Result<(Vec<LineMoveCheck>, Option<String>), AnalysisError> {
+        let mut checks = Vec::new();
+        let mut warning = None;
+        let (mut before, mut best_line) = first;
+        let mut b = board.clone();
+        for (i, &mv) in moves.iter().enumerate() {
+            let mut after = b.clone();
+            after.play(mv);
+            let (after_score, after_line) = if i + 1 == moves.len() {
+                (end_score, Vec::new())
+            } else {
+                let (s, _, l) = self.position_score(&after)?;
+                (s, l)
+            };
+            let mover_after = match after_score {
+                Score::Mate(0) => Score::Mate(1),
+                s => s.negate(),
+            };
+            let best = best_line.first().copied();
+            let loss_cp = if best == Some(mv) {
+                0
+            } else {
+                (before.as_cp() - mover_after.as_cp()).clamp(0, 10_000)
+            };
+            let verdict = Verdict::from_loss(loss_cp);
+            let number = |m: Move| {
+                let n = b.fullmove_number();
+                let dots = if b.side_to_move() == cozy_chess::Color::White {
+                    "."
+                } else {
+                    "..."
+                };
+                format!("{n}{dots} {}", notation::san(&b, m))
+            };
+            let check = LineMoveCheck {
+                played: number(mv),
+                side: color_name(b.side_to_move()),
+                engine_move: best.map(number).unwrap_or_default(),
+                loss_pawns: loss_cp as f64 / 100.0,
+                verdict,
+            };
+            if warning.is_none() && matches!(verdict, Verdict::Mistake | Verdict::Blunder) {
+                let instead = before.white_pov(b.side_to_move()).describe_white();
+                warning = Some(format!(
+                    "{} by {} is a {} ({:.2} pawns worse than {}). The final evaluation of \
+                     this line depends on that move, so it is not the value of the plan. \
+                     With the engine's {} instead: {}.",
+                    check.played,
+                    if b.side_to_move() == cozy_chess::Color::White {
+                        "White"
+                    } else {
+                        "Black"
+                    },
+                    if verdict == Verdict::Blunder {
+                        "blunder"
+                    } else {
+                        "mistake"
+                    },
+                    check.loss_pawns,
+                    check.engine_move,
+                    check.engine_move,
+                    instead
+                ));
+            }
+            checks.push(check);
+            before = after_score;
+            best_line = after_line;
+            b = after;
+        }
+        Ok((checks, warning))
     }
 
     /// What the opponent threatens: let the side to move pass and search.

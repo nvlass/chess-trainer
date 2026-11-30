@@ -14,6 +14,8 @@ pub enum NotationError {
     Unparseable(String),
     #[error("illegal move '{0}' in this position")]
     Illegal(String),
+    #[error("ambiguous move '{0}': more than one piece can make it; write one of {options}", options = .1.join(", "))]
+    Ambiguous(String, Vec<String>),
 }
 
 /// Standard Algebraic Notation for a legal move, including `+`/`#`.
@@ -73,10 +75,35 @@ fn looks_like_uci(s: &str) -> bool {
 pub fn parse_san(board: &Board, s: &str) -> Result<Move, NotationError> {
     let norm = normalize_san(s);
     util::parse_san_move(board, &norm).map_err(|_| {
-        // Distinguish "well-formed but not legal here" only loosely: the
-        // strict parser does not tell us, and for users the message is the same.
-        NotationError::Illegal(s.to_string())
+        // `Rb1` when both rooks can go there: name the options instead of
+        // calling it illegal (a model told "illegal" drops a good idea).
+        let want = without_disambiguation(&norm);
+        let options: Vec<String> = legal_moves(board)
+            .into_iter()
+            .map(|m| san(board, m))
+            .filter(|m| without_disambiguation(m) == want)
+            .collect();
+        if options.len() > 1 {
+            NotationError::Ambiguous(s.to_string(), options)
+        } else {
+            NotationError::Illegal(s.to_string())
+        }
     })
+}
+
+/// `Rab1+` → `Rb1`, `Nbxd2` → `Nxd2`; pawn moves and castling unchanged.
+fn without_disambiguation(san: &str) -> String {
+    let s = san.trim_end_matches(['+', '#']);
+    let (body, promo) = s.split_once('=').map_or((s, ""), |(b, p)| (b, p));
+    match body.chars().next() {
+        Some(p @ ('K' | 'Q' | 'R' | 'B' | 'N')) if body.len() >= 3 => {
+            let to = &body[body.len() - 2..];
+            let x = if body.contains('x') { "x" } else { "" };
+            format!("{p}{x}{to}")
+        }
+        _ if promo.is_empty() => body.to_string(),
+        _ => format!("{body}={promo}"),
+    }
 }
 
 /// Parse a move given either as SAN or as UCI.
@@ -357,6 +384,28 @@ mod tests {
                 "Qh4#"
             ),
             "Black queen d8 to h4, checkmate"
+        );
+    }
+
+    #[test]
+    fn ambiguous_moves_name_the_options() {
+        // Both rooks reach b1.
+        let board = b("r2qr1k1/ppbn2pp/2p1p3/2Ppp3/1P3P2/3QPN2/PB4PP/R4RK1 w - - 0 16");
+        assert_eq!(
+            parse_san(&board, "Rb1"),
+            Err(NotationError::Ambiguous(
+                "Rb1".into(),
+                vec!["Rab1".into(), "Rfb1".into()]
+            ))
+        );
+        assert_eq!(
+            parse_san(&board, "Rb1").unwrap_err().to_string(),
+            "ambiguous move 'Rb1': more than one piece can make it; write one of Rab1, Rfb1"
+        );
+        assert!(parse_san(&board, "Rab1").is_ok());
+        assert_eq!(
+            parse_san(&board, "Rb8"),
+            Err(NotationError::Illegal("Rb8".into()))
         );
     }
 

@@ -560,6 +560,9 @@ fn study(
                         t.side_to_move,
                         t.continuation
                     );
+                    if let Some(w) = &t.warning {
+                        println!("  warning: {w}");
+                    }
                 }
                 "threats" => match a.threats(&board)? {
                     Some(t) => println!(

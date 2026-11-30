@@ -98,6 +98,13 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
 - `Score` serialises as `{"pawns": X}` / `{"mate_in": N}` and `*_text` says
   "(+8.04 pawns)": small models given centipawns or a bare "+8.04" reported
   "8.04 cp". Keep units in names and text.
+- `test_line` plays the moves it is given *for both sides*; a user's line
+  often contains an opponent reply the engine would never play, and the end
+  eval then says nothing about the plan (real report: "+6" after 16.fxe5
+  Nxe5 17.Nxe5, where Black's recapture loses a piece and 16...a5 is equal).
+  `move_checks` judges every move and `warning` names the first mistake.
+  Ambiguous SAN (`Rb1` with two rooks) is reported with the options, not as
+  "illegal" — models drop the idea when told it is illegal.
 - `strip_move_number` only strips digits followed by a dot (`0-0` survived
   as `-0` before); covered by a test.
 - Scores in tool output: say explicitly whose point of view (fields are named
@@ -131,7 +138,7 @@ stream only the final explanation.
      side not to move, use the null-move view ("free tempo").
 4. Maia via lc0 (human-likely moves at a rating) — optional engine.
 5. **Local web UI** — first version done (`chess-trainer serve`). Open:
-   promotion choice (auto-queen now), PGN variations, saving analyses (7).
+   PGN variations, saving analyses (7).
 6. **Benchmark** — first version done: `chess-trainer bench` runs
    `bench/cases.json` (FEN, mode, user words, `expect`/`forbid`) in fresh
    sessions; `trainer-llm/src/bench.rs` checks answers literally, incl.

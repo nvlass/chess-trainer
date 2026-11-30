@@ -49,7 +49,11 @@ pub fn specs() -> Vec<ToolSpec> {
             name: "test_line",
             description: "Play a sequence of moves (both sides, alternating, starting with the \
                 side to move) from the current position and evaluate where it ends. \
-                Use this to test a plan. Evals are from White's point of view.",
+                Use this to test a plan. Evals are from White's point of view. \
+                move_checks judges every move of the line against the engine. If `warning` \
+                is present, a move in the line (often the opponent's reply you chose) is a \
+                mistake: the final eval depends on it and is NOT the value of the plan. \
+                Report the warning and the eval with the engine's move instead.",
             parameters: json!({
                 "type": "object",
                 "properties": {

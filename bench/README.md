@@ -98,3 +98,11 @@ Black's ...Qb4 as if Black were to move and skipped White's 13.Rxd7 (one also
 said Black is down material; Black is a point up). On `greek-gift-explore`,
 minimax brought in moves that are nowhere in the analysis and used "his".
 Every model rejected the unsound Greek gift.
+
+User-reported position (`fxe5-recapture-ask`): before the fix, a model reported
+"+6" for the user's plan. That came from `test_line` on 16.fxe5 Nxe5 17.Nxe5,
+where Black's recapture loses a piece. `test_line` now warns about bad moves
+in a tested line. After the fix ([results/2026-11-30-fireworks-fxe5.jsonl](results/2026-11-30-fireworks-fxe5.jsonl)):
+deepseek-v4p1-flash passed with a correct answer (Black plays 16...a5; Rab1
+belongs after a3 and Bd4), but used 20 tool calls and 52k prompt tokens
+($0.025). nemotron-lightning ran out of tokens without an answer.
