@@ -38,6 +38,15 @@ struct Cli {
     /// ASCII pieces instead of Unicode.
     #[arg(long, global = true)]
     ascii: bool,
+    /// Don't open the browser when starting the web UI (it still runs; open
+    /// the printed address yourself).
+    #[arg(
+        long,
+        global = true,
+        env = "CHESS_TRAINER_NO_BROWSER",
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
+    no_browser: bool,
     #[command(flatten)]
     llm: LlmArgs,
     /// Without a command: the web UI, opened in the browser.
@@ -339,6 +348,7 @@ fn load_game(path: &PathBuf, n: usize) -> Result<pgn::Game> {
 /// The web UI. It starts without an engine too: the page then offers to
 /// download Stockfish.
 fn serve(cli: &Cli, port: u16, open: bool) -> Result<()> {
+    let open = open && !cli.no_browser;
     let analyzer = match analyzer(cli) {
         Ok(a) => Some(a),
         Err(e) => {

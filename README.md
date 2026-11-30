@@ -51,7 +51,9 @@ installer above); Windows may show a SmartScreen warning ("More info" → "Run
 anyway").
 
 Then run `chess-trainer` with no arguments: it starts the web UI and opens
-it in your browser (running it again just reopens the page). Stockfish is
+it in your browser (running it again just reopens the page). With
+`--no-browser` (or `CHESS_TRAINER_NO_BROWSER=1`) it only starts the server
+and prints the address to open later. Stockfish is
 not included; if none is installed, the page offers to download the
 official build for your computer from Stockfish's GitHub releases (about
 80 MB, checked against its published SHA-256, kept in your user data

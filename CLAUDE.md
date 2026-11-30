@@ -221,7 +221,8 @@ stream only the final explanation.
    - Open: optionally a Homebrew tap (later Scoop/winget); built-in
      updater check against GitHub Releases.
    - Done: `chess-trainer` with no arguments = `serve --open` (a second
-     start on a busy port reopens the running page). Settings opens on first
+     start on a busy port reopens the running page); global `--no-browser` /
+     `$CHESS_TRAINER_NO_BROWSER` keeps the server but skips opening it. Settings opens on first
      run (`needs_setup` in `/api/info`). `serve` starts without an engine and
      the engine panel offers the Stockfish download (`stockfish.rs`,
      `/api/engine/{offer,install,status}`); package-manager installs keep
