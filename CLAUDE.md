@@ -349,18 +349,24 @@ stream only the final explanation.
      works like a mode switch. Tool output, facts and `*_in_words` stay
      English — the model translates prose, never chess. Keeping SAN in
      English letters keeps the bench's ungrounded-move check working.
-   - Code-written text: review comments ("Mistake. Nf6 was best.") come
-     from a small per-language table in Rust, chosen by the setting when
-     written; the page's `REVIEW_TEXT` regex (re-review replaces its own
-     comment) must match every language. Coach notes keep their language.
+   - Code-written text is data, not prose: the server sends enums plus
+     arguments (`/api/review` `move` events: `{"verdict": "mistake",
+     "best": "Nf6"}`), the tree stores them, and the page renders them via
+     the string table in the current language, so switching language
+     re-labels existing marks. Only PGN export writes the sentence (in the
+     current language); import recognises the sentence in every language
+     and turns it back into the enum (replaces the `REVIEW_TEXT` regex;
+     re-review replaces its own entry by enum). Coach notes are prose and
+     keep the language they were written in.
    - Models: presets get a `languages` field (tested ones only); the
      selector warns when the current model is not marked for Greek. Bench:
      Greek variants of a few cases (`lang` per case), checks that the
      answer is mostly Greek letters plus the usual grounding checks; run on
      the presets to decide which ones get "el".
-   - Glossary for consistent Greek chess terms in the instruction
-     (e.g. pin = καρφί, fork = διπλή επίθεση, exchange = ποιότητα); have a
-     Greek player check the UI strings and a few answers.
+   - Glossary for consistent Greek chess terms in the instruction (from
+     the user): pin = κάρφωμα, fork = διπλή επίθεση (casually πηρούνι),
+     exchange of pieces / trade = ανταλλαγή. Have a Greek player check the
+     UI strings and a few answers.
 1. Bench cases per mistake kind for `review --explain` facts (1), and
    `mistake` mode in `study`.
 2. Rolling window (3) in `trainer-core`: pure window detection over the
