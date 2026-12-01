@@ -177,6 +177,11 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     text goes through `t()`. Text the code writes is kept as data (review
     marks, evals) and worded by the page; only PGN export writes the
     sentence, in the current language, and loading recognises it in any.
+    Under the board, `#annot` shows the current move's review mark,
+    slow-drift note, comment and coach answers; answers loaded back from a
+    PGN comment ("Coach (model), asked "…": …", ", mistake: …") are split
+    out by `coachNotesIn` (flattened to one paragraph by the export), and
+    the move list keeps only the rest of the comment.
     The setting: `language` in the settings file, `/api/language`,
     `--lang` / `$CHESS_TRAINER_LANG`. `web/vendor/cm-chessboard` is a vendored subset
     (see its VERSION); every served file is listed in `ASSETS`. `--json` prints the

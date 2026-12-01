@@ -85,6 +85,14 @@ main {
 #evalGraph .drift { fill: var(--accent); opacity: .18; }
 #evalGraph .drift.on { opacity: .35; }
 #moves .cmt { color: var(--muted); font-size: 12px; font-style: italic; }
+#annot { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow-y: auto; }
+#annot[hidden] { display: none; }
+#annot .note { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 6px 10px; border-radius: 0 6px 6px 0; overflow-wrap: anywhere; }
+#annot .note.review { border-color: var(--off); background: var(--off-soft); }
+#annot .note.review.bad { border-color: var(--bad); }
+#annot .note.plain { border-color: var(--line); background: var(--chip); }
+#annot .note .who { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+#annot .note .answer p:last-child, #annot .note .answer ul:last-child { margin-bottom: 0; }
 #offline { display: none; margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: var(--off-soft); color: var(--off); font-size: 13px; }
 #offline button { margin-left: 8px; font-size: 12px; padding: 2px 8px; }
 #lines .line { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); font-size: 14px; }
@@ -193,6 +201,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
         <button id="flip" title="Flip board (f)">⇅</button>
         <span class="status" id="status"></span>
       </div>
+      <div id="annot" hidden></div>
       <div id="offline">You are in a side line (kept as a variation). <button id="backToGame">Back to main line</button><button id="deleteMove" title="Remove this move and everything after it">Delete move</button></div>
     </div>
   </section>
@@ -631,10 +640,52 @@ function fmtEval(e) {
 }
 
 // --- move list -------------------------------------------------------------
+// --- annotations under the board ------------------------------------------------
+// Coach answers written into a comment by an export ("Coach (model), asked
+// "…": answer", ", mistake: "…": …", ", summary: …") split back into notes.
+const COACH_HEADER = /Coach(?: \(([^)]*)\))?(?:, asked "([^"]*)"|, ([a-z]+(?: [a-z]+)?)(?:: "([^"]*)")?)?: /g
+function coachNotesIn(comment) {
+  const c = commentText(comment), heads = [...c.matchAll(COACH_HEADER)]
+  if (!heads.length) return {before: c, notes: []}
+  const notes = heads.map((h, i) => ({model: h[1] || "", question: h[2] ?? h[4] ?? "", mode: h[2] !== undefined ? "ask" : h[3] || "ask",
+                                     answer: c.slice(h.index + h[0].length, i + 1 < heads.length ? heads[i + 1].index : c.length).trim()}))
+  return {before: c.slice(0, heads[0].index).trim(), notes}
+}
+function noteLabel(x) {
+  const mode = {summary: t("Key moments"), plan: t("Check my plan"), "explore white": t("What's good for White?"),
+                "explore black": t("What's good for Black?")}[x.mode]
+  return [mode, x.question && `“${x.question}”`].filter(Boolean).join(": ")
+}
+function renderAnnot() {
+  const box = $("annot"), n = S.cur
+  if (!box || !n) return
+  box.innerHTML = ""
+  const add = (cls, who, html) => {
+    const d = document.createElement("div"); d.className = `note ${cls}`
+    if (who) { const w = document.createElement("div"); w.className = "who"; w.textContent = who; d.append(w) }
+    const a = document.createElement("div"); a.className = "answer"; a.innerHTML = html; d.append(a)
+    box.append(d)
+  }
+  const esc = x => x.replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]))
+  if (n.review) add(`review${n.review.verdict === "inaccuracy" ? "" : " bad"}`, "", esc(reviewText(n.review)))
+  const main = mainLine(), i = main.indexOf(n)
+  const st = i < 0 ? null : stretches(main).find(x => i >= x.from && i <= x.to)
+  if (st) add("review", "", esc(stretchText(st.node)))
+  const comment = n.parent ? n.comment : [S.game.initial_comment, n.comment].filter(Boolean).join(" ")
+  const {before, notes} = coachNotesIn(comment)
+  if (before) add("plain", "", esc(before))
+  for (const x of [...notes, ...n.notes]) {
+    const model = x.model ? x.model.split("/").pop() : ""
+    add("", [t("Coach") + (model ? ` (${model})` : ""), noteLabel(x)].filter(Boolean).join(" · "), md(x.answer))
+  }
+  box.hidden = !box.childElementCount
+}
+
 function moveNo(fen) { const p = fen.split(" "); return {n: +p[5], white: p[1] === "w"} }
 // Engine/clock commands are for programs; the list shows the words.
 const commentText = c => (c || "").replace(/\[%[^\]]*\]/g, "").trim()
 function renderMoves() {
+  renderAnnot()
   const box = $("moves"); box.innerHTML = ""
   const addMove = (into, n, forceNum) => {
     if (n.pre_comment) { const c = document.createElement("span"); c.className = "cmt"; c.textContent = commentText(n.pre_comment); into.append(c, " ") }
@@ -644,11 +695,12 @@ function renderMoves() {
     m.className = "mv" + (n === S.cur ? " cur" : "") + (isMain(n) ? "" : " offmv")
     m.textContent = n.san
     for (const g of n.nags || []) if (NAG[g]) { const s = document.createElement("span"); s.className = `nag n${g}`; s.textContent = NAG[g]; m.append(s) }
-    if (n.notes.length) m.append(" 💬")
+    if (n.notes.length || coachNotesIn(n.comment).notes.length) m.append(" 💬")
     if (n.notes.length) m.title = t(n.notes.length > 1 ? "{n} coach answers here; saved with the PGN" : "1 coach answer here; saved with the PGN", {n: n.notes.length})
     m.onclick = () => { S.cur = n; refresh() }
     into.append(m, " ")
-    const c = [reviewText(n.review), stretchText(n), commentText(n.comment)].filter(Boolean).join(" ")
+    // Coach answers are shown under the board (💬 marks them); the list keeps the rest.
+    const c = [reviewText(n.review), stretchText(n), coachNotesIn(n.comment).before].filter(Boolean).join(" ")
     if (c) { const s = document.createElement("span"); s.className = "cmt"; s.title = c; s.textContent = c.length > 140 ? c.slice(0, 140) + "…" : c; into.append(s, " ") }
     return !!c
   }

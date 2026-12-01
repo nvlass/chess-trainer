@@ -171,6 +171,12 @@ shaded on the graph and noted on their first move ("Slow drift: 4 moves up
 to 9… Nb6 lost 0.77 pawns in total."); inside one, **Explain 6… Nbd7 – 9…
 Nb6** asks the coach about it. Everything is saved with the game.
 
+Everything attached to the current move — the review's mark, a slow-drift
+note, the PGN comment and every coach answer (with model and question) — is
+shown in full under the board; moves with coach answers carry 💬, also
+after a saved game is reopened. At the start of the game it shows the game's
+own comment and the Key moments summary.
+
 **Explain** appears in the coach panel on a move marked `?!` `?` or `??`.
 The engine and code first work out what kind of mistake it was — allows or
 misses a mate, loses material (and whether the moved piece is the one
