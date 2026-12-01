@@ -481,6 +481,41 @@ fn main() -> Result<()> {
                     }
                     board.play(ply.mv);
                 }
+                let plies: Vec<_> = g.plies.iter().map(|p| p.mv).collect();
+                for side in [cozy_chess::Color::White, cozy_chess::Color::Black] {
+                    let windows = trainer_core::drift::find_windows(
+                        &trainer_core::drift::side_losses(&review, side),
+                    );
+                    for w in &windows {
+                        let r = a.drift_report(&g.start, &plies, &review, w)?;
+                        if cli.json {
+                            println!("{}", serde_json::to_string_pretty(&r)?);
+                            continue;
+                        }
+                        println!(
+                            "\nDrift: {} ({} moves, -{}cp)",
+                            r.played_moves, w.moves, w.loss_cp
+                        );
+                        println!("  - {}", r.loss_text);
+                        println!("  - From {} to {}.", r.eval_start_text, r.eval_end_text);
+                        let p = &r.played_plan;
+                        println!("  - Played: {}; {}.", p.pieces.join(", "), p.regions);
+                        let e = &r.engine_plan;
+                        println!(
+                            "  - Engine: {} — {}; {}.",
+                            r.engine_line,
+                            e.pieces.join(", "),
+                            e.regions
+                        );
+                        println!("  - {}", r.comparison_text);
+                        if let Some(t) = &r.opponent_threat_at_start {
+                            println!(
+                                "  - Opponent's threat at the start (if {} passed): {}",
+                                r.side, t.threat_line
+                            );
+                        }
+                    }
+                }
             }
         }
         Cmd::Study { pgn, game, fen } => {

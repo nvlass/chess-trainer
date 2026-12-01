@@ -76,6 +76,15 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     LLM tools — keep outputs `Serialize` and self-explanatory: every score
     has a `*_text` twin naming the side, lines carry `material_*` balances
     and an `*_in_words` twin.
+  - `drift.rs` rolling window: `find_windows` (pure) over one side's
+    review losses (`side_losses`): 4–6 of the side's moves, total loss
+    >= 100 cp, no marked move inside, game still open (|eval| <= 5);
+    costliest window first, edges with <= 5 cp trimmed, non-overlapping.
+    `summarize` = a move sequence as piece routes, regions, pawn moves;
+    `Analyzer::drift_report` adds the engine line from the window's start
+    (cut to as many of the side's moves), matches via `plan.rs`
+    `find_in_line`, and the opponent's null-move threat. `review --explain`
+    prints it.
   - `plan.rs` `check_plan`: matches plan moves to the engine line by
     `MoveKey` (piece + target square, or castling), so `Rd1` == `Rhd1`;
     verdicts engine_agrees / right_idea_wrong_order / playable_alternative /
@@ -360,7 +369,7 @@ stream only the final explanation.
    server error texts not in `el.js` stay English.
 1. Bench cases per mistake kind for `review --explain` facts (1), and
    `mistake` mode in `study`.
-2. Rolling window (3) in `trainer-core`: pure window detection over the
+2. Done (first version, `drift.rs`): Rolling window (3) in `trainer-core`: pure window detection over the
    review's per-move evals (test with a concrete game), then the plan
    comparison via `plan.rs`; `review --explain` prints flagged windows.
 3. Window coach mode + page: bracket on the eval graph, "Explain this

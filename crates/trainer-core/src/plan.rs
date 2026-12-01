@@ -102,7 +102,11 @@ fn numbered(board: &Board, san: &str) -> String {
 }
 
 /// Plan moves (by key) among the side's first moves of `line`.
-fn find_in_line(board: &Board, plan: &[String], line: &[cozy_chess::Move]) -> Vec<PlanMoveInLine> {
+pub(crate) fn find_in_line(
+    board: &Board,
+    plan: &[String],
+    line: &[cozy_chess::Move],
+) -> Vec<PlanMoveInLine> {
     let keys: Vec<Option<MoveKey>> = plan.iter().map(|m| move_key(m)).collect();
     let mut used = vec![false; plan.len()];
     let mut out = Vec::new();
