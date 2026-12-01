@@ -284,6 +284,7 @@ async fn info(State(app): State<Shared>) -> Json<Value> {
         "provider": ep.provider,
         "model": ep.model,
         "assets": CM,
+        "os": std::env::consts::OS,
         "spent_usd": spent,
         "spent_incomplete": unpriced,
         "language": *lock(&app.lang),

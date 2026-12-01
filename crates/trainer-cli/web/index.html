@@ -210,10 +210,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
         </div>
         <progress id="sfProgress" max="1" value="0" hidden></progress>
         <p id="sfStatus" class="hint"></p>
-        <p class="hint">Or install it yourself (<code>brew install stockfish</code>,
-          <code>apt install stockfish</code>, or
-          <a href="https://stockfishchess.org/download/" target="_blank" rel="noopener">stockfishchess.org</a>)
-          and restart the trainer.</p>
+        <p class="hint" id="sfHint"></p>
       </div>
       <div id="evalText"></div>
       <div id="lines"><span class="hint">Drag pieces to try moves; the engine follows.</span></div>
@@ -1336,6 +1333,22 @@ function md(src) {
 
 // --- start -------------------------------------------------------------------
 // --- engine download ---------------------------------------------------------
+// "Install it yourself", for this computer's OS (from /api/info).
+function renderSfHint() {
+  const os = S.os, box = $("sfHint"); box.innerHTML = ""
+  const cmd = {macos: "brew install stockfish", linux: "sudo apt install stockfish"}[os]
+  const text = os === "windows"
+    ? t("Or install it yourself: download it from {site}, then set CHESS_TRAINER_ENGINE to the full path of stockfish.exe (or put it on your PATH) and restart the trainer.")
+    : cmd ? t("Or install it yourself ({cmd}, or from {site}) and restart the trainer.")
+    : t("Or install it yourself (from {site}) and restart the trainer.")
+  for (const part of text.split(/(\{cmd\}|\{site\})/)) {
+    if (part === "{cmd}") { const c = document.createElement("code"); c.textContent = cmd; box.append(c) }
+    else if (part === "{site}") {
+      const a = document.createElement("a"); a.href = "https://stockfishchess.org/download/"; a.target = "_blank"; a.rel = "noopener"
+      a.textContent = "stockfishchess.org"; box.append(a)
+    } else box.append(part)
+  }
+}
 function showEngine(name) {
   S.engineName = name
   $("info").textContent = name || t("no engine")
@@ -1380,6 +1393,7 @@ function setLang(code) {
   $("btnReview").textContent = t(S.review ? "Cancel review" : "Review game")
   if (S.reviewDone) $("reviewStatus").textContent = reviewSummary(mainLine())
   if (S.engineName !== undefined) $("info").textContent = S.engineName || t("no engine")
+  renderSfHint()
   if (S.spentArgs) showSpent(...S.spentArgs)
   libStatus()
   if (S.cur) { updateExplain(); refresh(false) }
@@ -1391,6 +1405,7 @@ $("langSel").onchange = async e => {
 }
 
 api("/api/info").then(i => {
+  S.os = i.os; renderSfHint()
   if (i.language && i.language !== LANG) setLang(i.language)
   showEngine(i.engine)
   showSpent(i.spent_usd, i.spent_incomplete)
