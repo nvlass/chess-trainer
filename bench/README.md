@@ -163,3 +163,17 @@ the page warns for any other model. An earlier run (same cases) showed
 DeepSeek quoting "White mates in 1" verbatim, so the instruction now says
 to put the English `*_text` fields into Greek.
 
+### Explaining mistakes: judged changes (user report)
+
+A reported answer for Gukesh–Sindarov, WCh 2026 game 6, 21.Qe2 (case
+`mistake-wch26-g6-qe2`) blamed the move for ending a pin of White's own
+knight (Bd5 against Qf3), repeated our fact "White gives a pawn for a
+knight" (literally right, but White *wins* a knight for a pawn) and invented
+an "f3–h3 diagonal". Fixes: material is worded by who comes out ahead; the
+bundle sends `changes` (pins and loose pieces gained or lost, each judged
+for the mover) instead of raw features, with "only a worse change can be
+the reason"; a no-geometry rule in the system prompt. All explain cases
+then passed on deepseek-v4p1-flash and glm-5p3-flash (18/18 plus the new
+case on both, [results/2026-12-01-fireworks-mistakes-changes.jsonl](results/2026-12-01-fireworks-mistakes-changes.jsonl)),
+with about 15% fewer prompt tokens.
+

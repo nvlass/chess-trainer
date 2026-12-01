@@ -157,8 +157,9 @@ fn piece_list(counts: &[i32; 5]) -> String {
     }
 }
 
-/// Net material change for `mover`, equal trades cancelled: "Black gives a
-/// bishop and 2 pawns for a knight", "White wins a queen".
+/// Net material change for `mover`, equal trades cancelled, worded by who
+/// comes out ahead: "Black gives a bishop and 2 pawns for a knight",
+/// "White wins a knight for a pawn", "White trades a bishop for a knight".
 fn exchange_text(before: &Board, after: &Board, mover: Color) -> String {
     let mine = losses(before, after, mover);
     let theirs = losses(before, after, !mover);
@@ -173,11 +174,21 @@ fn exchange_text(before: &Board, after: &Board, mover: Color) -> String {
         }
     }
     let me = notation::side_name(mover);
+    let value = |c: &[i32; 5]| {
+        c.iter()
+            .zip([9, 5, 3, 3, 1])
+            .map(|(n, v)| n * v)
+            .sum::<i32>()
+    };
     match (piece_list(&gave), piece_list(&got)) {
         (g, w) if g.is_empty() && w.is_empty() => "equal trades only".into(),
         (g, w) if w.is_empty() => format!("{me} loses {g}"),
         (g, w) if g.is_empty() => format!("{me} wins {w}"),
-        (g, w) => format!("{me} gives {g} for {w}"),
+        (g, w) => match value(&got).cmp(&value(&gave)) {
+            std::cmp::Ordering::Greater => format!("{me} wins {w} for {g}"),
+            std::cmp::Ordering::Less => format!("{me} gives {g} for {w}"),
+            std::cmp::Ordering::Equal => format!("{me} trades {g} for {w}"),
+        },
     }
 }
 
@@ -332,8 +343,14 @@ pub fn classify(i: &MistakeInput) -> MistakeAnalysis {
         } else {
             // The move played keeps more material within the lines and is
             // still worse: what decides lies beyond material counts.
+            let (side, by) = if d_played > d_best {
+                ("better", d_played - d_best)
+            } else {
+                ("worse", d_best - d_played)
+            };
             format!(
-                "{played_line} costs {me} less material ({played_x}) than {best_line} ({best_x}), yet the engine rates it worse: the difference is not material within these lines. The engine prefers {shown}."
+                "In material, {played_line} ends {} {side} for {me} ({played_x}) than {best_line} ({best_x}), yet the engine rates it worse: the difference is not material within these lines. The engine prefers {shown}.",
+                points(by)
             )
         };
         facts.push(text);
@@ -427,7 +444,19 @@ mod tests {
         );
         assert_eq!(
             exchange_text(&before, &after, Color::White),
-            "White gives a knight for a bishop and 2 pawns"
+            "White wins a bishop and 2 pawns for a knight"
+        );
+        // Game 6, WCh 2026: 21.Qe2 Rc8 22.h4 Nbc4 23.Bd2 Nxb2 24.Kxb2.
+        let start = b("r5k1/pp2p1bp/1nq3p1/n2b4/3pNB2/P2B1Q2/1PP2PPP/2KR3R w - - 7 21");
+        let end = super::tests::after(&start, "Qe2 Rc8 h4 Nbc4 Bd2 Nxb2 Kxb2");
+        assert_eq!(
+            exchange_text(&start, &end, Color::White),
+            "White wins a knight for a pawn"
+        );
+        let end = super::tests::after(&start, "Rhe1 Nb3+ Kb1 Nc5 Qe2 Nxd3 Rxd3");
+        assert_eq!(
+            exchange_text(&start, &end, Color::White),
+            "White trades a bishop for a knight"
         );
         assert_eq!(
             exchange_text(&before, &before, Color::White),

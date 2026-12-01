@@ -126,14 +126,13 @@ pub fn message(
     m
 }
 
-/// "Explain this mistake": the classifier's facts about one move, with the
-/// static features before and after it.
+/// "Explain this mistake": the classifier's facts about one move, and what
+/// the move changed in pins and loose pieces, judged for the mover.
 #[derive(Serialize)]
 pub struct MistakeBundle {
     pub fen_before: String,
     pub mistake: trainer_core::mistakes::MistakeAnalysis,
-    pub features_before: Features,
-    pub features_after: Features,
+    pub changes: Vec<features::Change>,
 }
 
 pub fn mistake_bundle(
@@ -144,14 +143,27 @@ pub fn mistake_bundle(
     let (_, mistake) = analyzer
         .classify_mistake(before, mv)
         .map_err(|e| e.to_string())?;
+    Ok(mistake_bundle_from(before, mv, mistake))
+}
+
+pub fn mistake_bundle_from(
+    before: &Board,
+    mv: cozy_chess::Move,
+    mistake: trainer_core::mistakes::MistakeAnalysis,
+) -> MistakeBundle {
     let mut after = before.clone();
     after.play(mv);
-    Ok(MistakeBundle {
+    let changes = features::changes(
+        &features::features(before),
+        &features::features(&after),
+        before.side_to_move(),
+        &mistake.played,
+    );
+    MistakeBundle {
         fen_before: before.to_string(),
         mistake,
-        features_before: features::features(before),
-        features_after: features::features(&after),
-    })
+        changes,
+    }
 }
 
 pub fn mistake_instructions(b: &MistakeBundle) -> String {
@@ -165,10 +177,14 @@ pub fn mistake_instructions(b: &MistakeBundle) -> String {
          2. What goes wrong after it: walk through played_line using played_line_in_words.\n\
          3. What was better ({best}) and why, from best_line / best_line_in_words.\n\
          4. If kinds has ignores_threat: say what the threat was and that it existed before the \
-         move. If creates_problem: say what the move itself changed (features_before vs \
-         features_after: loose pieces, pins, attacked squares).\n\
+         move. If creates_problem: say what the move itself allowed.\n\
+         `changes` lists what the move changed in pins and loose pieces, each judged for \
+         {mover} (for_mover). Only a change marked \"worse\" can be part of why the move was bad; \
+         a \"better\" change is something the move achieved — never present it as the problem. \
+         If no change is \"worse\", the reason is in the lines (what the better line achieves), \
+         not in a static feature: say so.\n\
          For positional or worse_despite_material: do not claim material is won or lost beyond \
-         what the facts say; say what the lines show and point to the features that differ.\n\
+         what the facts say; say what the lines show.\n\
          Never state a move, capture, threat or evaluation that is not in this analysis or a tool \
          result. Refer to the sides as White and Black. Be brief: at most about 200 words.",
         verdict = format!("{:?}", m.verdict).to_lowercase(),
@@ -225,12 +241,7 @@ mod tests {
             verdict: Verdict::Blunder,
             threat: None,
         });
-        let b = MistakeBundle {
-            fen_before: before.to_string(),
-            mistake,
-            features_before: features::features(&before),
-            features_after: features::features(&after),
-        };
+        let b = mistake_bundle_from(&before, mv, mistake);
         let m = mistake_message("Game: test", &b, "why?");
         assert!(
             m.contains("EXPLAIN THIS MOVE: 2... Qg5 by Black, judged a blunder"),

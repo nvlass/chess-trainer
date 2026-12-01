@@ -33,6 +33,8 @@ captures, attacks or where a piece goes, take it from *_in_words, never from \
 reading the SAN yourself. \
 \"now attacks\" lists every enemy piece a move newly attacks (discovered \
 attacks included): if a piece is not listed there, the move does not attack it.
+Never describe geometry yourself — diagonals, files, ranks, which squares or \
+pieces a piece \"eyes\" or controls — unless a tool result says it.
 Call the sides White and Black (\"it\"/\"they\"), never \"he\" or \"she\".
 
 Material: material_* fields give the balance in classical points (pawn 1, \

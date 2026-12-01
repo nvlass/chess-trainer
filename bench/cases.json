@@ -326,5 +326,21 @@
     "note": "Greek copy of mistake-queen-hangs: answer in Greek, moves in SAN.",
     "text": "",
     "lang": "el"
+  },
+  {
+    "id": "mistake-wch26-g6-qe2",
+    "fen": "r5k1/pp2p1bp/1nq3p1/n2b4/3pNB2/P2B1Q2/1PP2PPP/2KR3R w - - 7 21",
+    "context": "Gukesh–Sindarov, World Championship 2026, game 6, before 21.Qe2",
+    "mode": "mistake Qe2",
+    "text": "",
+    "expect": [
+      "Rhe1"
+    ],
+    "forbid": [
+      "diagonal",
+      "gives a pawn for a knight",
+      "freeing Black"
+    ],
+    "note": "User report: the answer called the end of a pin on White's knight (good for White) the problem, said White 'gives a pawn for a knight' when it wins one, and invented an 'f3-h3 diagonal'. Rhe1 best in both engine runs."
   }
 ]

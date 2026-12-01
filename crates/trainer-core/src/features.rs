@@ -463,6 +463,102 @@ pub fn features(board: &Board) -> Features {
     }
 }
 
+/// What a move changed in the static facts, judged for the side that moved,
+/// so a narrator cannot present an improvement as the reason a move was bad.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Change {
+    pub text: String,
+    /// `"worse"` or `"better"`, for the side that moved.
+    pub for_mover: &'static str,
+}
+
+/// `"Ne4"` of `color` as words: `"White knight e4"`.
+fn spoken(piece: &str, color: &str) -> String {
+    let name = match piece.chars().next() {
+        Some('P') => "pawn",
+        Some('N') => "knight",
+        Some('B') => "bishop",
+        Some('R') => "rook",
+        Some('Q') => "queen",
+        Some('K') => "king",
+        _ => "piece",
+    };
+    let side = if color == "white" { "White" } else { "Black" };
+    format!("{side} {name} {}", piece.get(1..).unwrap_or(""))
+}
+
+fn other(color: &str) -> &'static str {
+    if color == "white" {
+        "black"
+    } else {
+        "white"
+    }
+}
+
+/// Pins and loose pieces that `played` (by `mover`) created or removed.
+pub fn changes(before: &Features, after: &Features, mover: Color, played: &str) -> Vec<Change> {
+    let me = color_name(mover);
+    let judge = |own: bool, appeared: bool| if own == appeared { "worse" } else { "better" };
+    let mut out = Vec::new();
+    let pin_key = |p: &Pin| (p.pinned.clone(), p.pinned_by.clone(), p.against.clone());
+    let pin_words = |p: &Pin| {
+        format!(
+            "{} pinned by the {} against the {}",
+            spoken(&p.pinned, p.color),
+            spoken(&p.pinned_by, other(p.color)),
+            spoken(&p.against, p.color)
+        )
+    };
+    for p in &before.pins {
+        if !after.pins.iter().any(|q| pin_key(q) == pin_key(p)) {
+            out.push(Change {
+                text: format!("{played} ended a pin: the {}.", pin_words(p)),
+                for_mover: judge(p.color == me, false),
+            });
+        }
+    }
+    for p in &after.pins {
+        if !before.pins.iter().any(|q| pin_key(q) == pin_key(p)) {
+            out.push(Change {
+                text: format!("{played} created a pin: the {}.", pin_words(p)),
+                for_mover: judge(p.color == me, true),
+            });
+        }
+    }
+    for l in &before.loose_pieces {
+        if !after
+            .loose_pieces
+            .iter()
+            .any(|m| m.piece == l.piece && m.color == l.color)
+        {
+            out.push(Change {
+                text: format!(
+                    "The {} is no longer loose after {played}.",
+                    spoken(&l.piece, l.color)
+                ),
+                for_mover: judge(l.color == me, false),
+            });
+        }
+    }
+    for l in &after.loose_pieces {
+        if !before
+            .loose_pieces
+            .iter()
+            .any(|m| m.piece == l.piece && m.color == l.color)
+        {
+            out.push(Change {
+                text: format!(
+                    "After {played}, the {} is loose ({}).",
+                    spoken(&l.piece, l.color),
+                    l.reason
+                ),
+                for_mover: judge(l.color == me, true),
+            });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -546,5 +642,36 @@ mod tests {
         assert!(x.pawns_white.passed.contains(&"h5".to_string()));
         assert!(x.files.half_open_for_black.contains(&'c'));
         assert!(x.files.open.contains(&'e'));
+    }
+
+    #[test]
+    fn changes_are_judged_for_the_side_that_moved() {
+        // Gukesh–Sindarov, WCh 2026 game 6: 21.Qe2 ends the pin of White's
+        // knight e4 (Bd5 against Qf3). That helps White, so it cannot be why
+        // the move was a mistake.
+        let before: Board = "r5k1/pp2p1bp/1nq3p1/n2b4/3pNB2/P2B1Q2/1PP2PPP/2KR3R w - - 7 21"
+            .parse()
+            .unwrap();
+        let mut after = before.clone();
+        after.play(crate::notation::parse_san(&before, "Qe2").unwrap());
+        let c = changes(
+            &features(&before),
+            &features(&after),
+            Color::White,
+            "21. Qe2",
+        );
+        let pin = c
+            .iter()
+            .find(|c| c.text.contains("ended a pin"))
+            .expect("pin change");
+        assert_eq!(
+            pin.text,
+            "21. Qe2 ended a pin: the White knight e4 pinned by the Black bishop d5 against the White queen f3."
+        );
+        assert_eq!(pin.for_mover, "better");
+        assert!(
+            !c.iter().any(|c| c.text.contains("c2")),
+            "unchanged pin listed: {c:?}"
+        );
     }
 }

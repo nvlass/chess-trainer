@@ -66,7 +66,11 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     starts, `}` in comments replaced, wrapped at 80; round-trip tested.
   - `engine.rs` sync UCI client; `Score` is side-to-move POV; bound
     (`lowerbound`/`upperbound`) info lines are ignored.
-  - `features.rs` static facts (no evaluation).
+  - `features.rs` static facts (no evaluation). `changes`: pins and loose
+    pieces a move created or removed, each judged worse/better for the
+    mover — the explain-mistake bundle sends these instead of raw
+    before/after features (a model once blamed a move for ending a pin on
+    its own knight).
   - `analysis.rs` `Analyzer`: judge_move, test_line, threats (null move),
     review_game; results cached by (FEN, limit, MultiPV). These are the
     LLM tools — keep outputs `Serialize` and self-explanatory: every score
@@ -83,7 +87,9 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     `facts` are plain sentences naming sides and moves. Material counts
     only where a line has settled (`settled_len`: trailing captures that
     can be retaken are dropped; max 10 plies) and nets out equal trades
-    ("Black gives a bishop and 2 pawns for a knight"). Shown by `review
+    worded by who comes out ahead ("Black gives a bishop and 2 pawns for a
+    knight", "White wins a knight for a pawn", "White trades a bishop for a
+    knight"). Shown by `review
     --explain`.
 - `crates/trainer-llm` — LLM layer (sync, `ureq`).
   - `provider.rs` neutral `Message`/`ToolCall` types and the `Provider` trait.
