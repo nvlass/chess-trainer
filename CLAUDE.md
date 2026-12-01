@@ -434,7 +434,25 @@ Greek check moved to later.
   graded by eval loss, grouped as ideas like `drift::summarize`), never
   invented by the model; the model only words them and judges the user's
   reasoning against tool facts. Positions to ask about: review marks and
-  drift windows are natural candidates.
+  drift windows are natural candidates. Probably first.
+- **Opening book** — a separate resource in the data dir, not embedded;
+  CLI commands rebuild it (and the page may offer the download like
+  Stockfish's). Two parts, one lookup by position (first four FEN fields,
+  so transpositions match):
+  (1) names: lichess-org/chess-openings (CC0, ~400 KB TSV `eco name pgn`),
+  each line played through `pgn.rs`/`notation.rs` (cozy-chess) → position
+  → ECO + name. Shown in the library, game header and engine panel; in the
+  coach bundle so the model never guesses an opening's name.
+  (2) book moves: built from the Lichess game database (CC0; monthly
+  `.pgn.zst` dumps, tens of GB): games with both players above a rating,
+  first N plies, positions seen at least M times, with move counts. Write
+  it as a Polyglot `.bin` (public format, fixed Zobrist table; 16-byte
+  entries key/move/weight/learn) so other tools read it and users can
+  point at their own book. Needs a streaming main-line PGN reader
+  (`parse_games` holds everything in memory) and zstd: the system `zstd`
+  like `tar` for Stockfish, or the `zstd` crate (check the licence).
+  Used by the review: moves still in book are not marked, and "left book
+  at 9… Nb6" is a fact for the coach.
 
 ## Style
 

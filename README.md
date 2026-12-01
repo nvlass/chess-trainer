@@ -328,6 +328,9 @@ Next (0.3.0):
       plan here?" and you answer, or it offers three plans (from the
       engine: one best, one average, one bad) and you pick one and say why;
       the engine and the coach then criticise your answer
+- [ ] Opening book, kept as a separate file you can rebuild: opening names
+      (ECO) for games and positions, and "left book at move N" in the
+      review, built from Lichess's public-domain data
 
 Later:
 
