@@ -539,7 +539,9 @@ fn wrap(toks: &[String], width: usize) -> String {
     let mut out = String::new();
     let mut col = 0;
     for w in words {
-        if col > 0 && col + 1 + w.len() > width {
+        // Columns are characters: Greek letters are two bytes each.
+        let len = w.chars().count();
+        if col > 0 && col + 1 + len > width {
             out.push('\n');
             col = 0;
         } else if col > 0 {
@@ -547,7 +549,7 @@ fn wrap(toks: &[String], width: usize) -> String {
             col += 1;
         }
         out.push_str(&w);
-        col += w.len();
+        col += len;
     }
     out
 }
@@ -631,6 +633,21 @@ mod tests {
             "{text}"
         );
         assert!(text.lines().all(|l| l.len() <= 80), "{text}");
+    }
+
+    #[test]
+    fn wraps_by_characters_not_bytes() {
+        let pgn = "1. e4 {Λάθος. Καλύτερο ήταν το d4, γιατί ανοίγει τη διαγώνιο του αξιωματικού \
+                   και κρατά το κέντρο.} e5 *";
+        let g = parse_game(pgn).unwrap();
+        let text = write_game(&g);
+        let body: Vec<&str> = text.lines().filter(|l| !l.starts_with('[')).collect();
+        assert!(body.iter().all(|l| l.chars().count() <= 80), "{text}");
+        assert!(
+            body.iter().any(|l| l.chars().count() > 60),
+            "wrapped too early: {text}"
+        );
+        assert_eq!(parse_game(&text).unwrap().plies, g.plies);
     }
 
     #[test]
