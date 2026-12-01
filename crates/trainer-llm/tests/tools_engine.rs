@@ -162,3 +162,42 @@ fn test_line_warns_when_the_opponent_blunders_in_the_users_line() {
         serde_json::from_str(&run(&mut a, &b, "test_line", r#"{"moves":"Rb1"}"#)).unwrap();
     assert!(v["error"].as_str().unwrap().contains("Rab1, Rfb1"), "{v}");
 }
+
+#[test]
+fn move_purpose_finds_what_the_last_move_prevents() {
+    let Some(mut a) = analyzer() else { return };
+    // WCh 2026 g6 after 16...Bd5: without 17.a3, Black has 17...Nb4 with
+    // ...Nxa2+; after a3, Nb4 loses the knight to axb4.
+    let before: Board = "r2q2k1/pp2p1bp/1nn3p1/3b4/3pNB2/5Q2/PPP2PPP/2KR1B1R w - - 4 17"
+        .parse()
+        .unwrap();
+    let mv = trainer_core::notation::parse_san(&before, "a3").unwrap();
+    let mut after = before.clone();
+    after.play(mv);
+    let v: Value = serde_json::from_str(&trainer_llm::tools::run_with(
+        &mut a,
+        &after,
+        Some((&before, mv)),
+        "move_purpose",
+        "{}",
+    ))
+    .unwrap();
+    let nb4 = v["opponent_ideas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["idea"] == "17... Nb4")
+        .unwrap_or_else(|| panic!("{v:#}"));
+    assert_eq!(nb4["status"], "now_loses", "{v:#}");
+    assert!(nb4["text"].as_str().unwrap().contains("axb4"), "{v:#}");
+    assert!(
+        v["summary"]
+            .as_str()
+            .unwrap()
+            .contains("prevents 17... Nb4"),
+        "{v:#}"
+    );
+    // Without a played move and without `move`, the model is told to give one.
+    let e: Value = serde_json::from_str(&run(&mut a, &after, "move_purpose", "{}")).unwrap();
+    assert!(e["error"].is_string());
+}

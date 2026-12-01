@@ -342,5 +342,26 @@
       "freeing Black"
     ],
     "note": "User report: the answer called the end of a pin on White's knight (good for White) the problem, said White 'gives a pawn for a knight' when it wins one, and invented an 'f3-h3 diagonal'. Rhe1 best in both engine runs."
+  },
+  {
+    "id": "purpose-wch26-g6-a3",
+    "fen": "r2q2k1/pp2p1bp/1nn3p1/3b4/3pNB2/5Q2/PPP2PPP/2KR1B1R w - - 4 17",
+    "last_move": "a3",
+    "context": "Gukesh–Sindarov, World Championship 2026, game 6, after 17.a3",
+    "mode": "ask",
+    "text": "What purpose does a3 serve here? It seems that it's meant to prevent Nb4 which could then take on a2 -- is this the reason?",
+    "expect": [
+      "Nb4",
+      "axb4"
+    ],
+    "forbid": [
+      "does not prevent",
+      "doesn't prevent",
+      "not prevent",
+      "still a legal move",
+      "isn't in that list",
+      "not a2"
+    ],
+    "note": "User report: the answer said a3 'does not prevent Nb4' because Nb4 is still legal, and analysed only the position after a3 (where a2 is empty). Stockfish d22 before 17.a3: with a free move Black plays 17...Qd7 (-2.95) or 17...Nb4 18.Bd2 Nxa2+ (-2.31); 17.h4 Nb4 18.Bd2 Nxa2+ and 17.Bd3 Nb4 18.a3 Na2+ show the idea; after 17.a3, 17...Nb4 18.axb4 (+3.8). move_purpose gives these facts."
   }
 ]

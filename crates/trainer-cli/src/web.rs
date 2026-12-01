@@ -1192,19 +1192,19 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
             Err(e) => return bad(e),
         }
     }
-    // "Explain this move": the last move of the path, from the position before it.
-    let mistake = if r.mode == "mistake" {
-        let Some(&mv) = moves.last() else {
-            return bad("explain needs a move: step to the move first");
-        };
+    // The last move of the path, from the position before it: "explain this
+    // move", and the move_purpose tool's default.
+    let last = moves.last().map(|&mv| {
         let mut before = start.clone();
         for &m in &moves[..moves.len() - 1] {
             before.play(m);
         }
-        Some((before, mv))
-    } else {
-        None
-    };
+        (before, mv)
+    });
+    let explain = r.mode == "mistake";
+    if explain && last.is_none() {
+        return bad("explain needs a move: step to the move first");
+    }
     let mode = match r.mode.as_str() {
         "ask" | "mistake" => None,
         "plan" => Some(Mode::CheckPlan),
@@ -1215,13 +1215,13 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
         })),
         m => return bad(format!("unknown mode '{m}'")),
     };
-    if mode.is_none() && mistake.is_none() && r.text.trim().is_empty() {
+    if mode.is_none() && !explain && r.text.trim().is_empty() {
         return bad("ask needs a question");
     }
     let ctx = context(&r, &start, &moves, &board);
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::task::spawn_blocking(move || {
-        if let Err(e) = run_coach(&app, &tx, &board, &ctx, mode, mistake, &r.text) {
+        if let Err(e) = run_coach(&app, &tx, &board, last, &ctx, mode, explain, &r.text) {
             send(&tx, "error", json!({ "message": e }));
         }
     });
@@ -1231,15 +1231,19 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
         .into_response()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_coach(
     app: &App,
     tx: &UnboundedSender<SseEvent>,
     board: &Board,
+    last: Option<(Board, cozy_chess::Move)>,
     ctx: &str,
     mode: Option<Mode>,
-    mistake: Option<(Board, cozy_chess::Move)>,
+    explain: bool,
     text: &str,
 ) -> Result<(), String> {
+    // "Explain this move" is about the last move of the path.
+    let mistake = if explain { last.clone() } else { None };
     let mut coach = lock(&app.coach);
     let ep = lock(&app.ep).clone();
     let Some(model) = ep.model.clone() else {
@@ -1289,7 +1293,10 @@ fn run_coach(
     );
     let result = s.ask(
         msg,
-        &mut |name, args| trainer_llm::tools::run(&mut engine(), board, name, args),
+        &mut |name, args| {
+            let last = last.as_ref().map(|(b, m)| (b, *m));
+            trainer_llm::tools::run_with(&mut engine(), board, last, name, args)
+        },
         &mut |e| {
             rec.event(&e);
             match e {

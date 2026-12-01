@@ -930,7 +930,14 @@ fn study(
                         text,
                         &msg,
                     );
-                    ask(s, a, &board, msg, llm, rec)?;
+                    let last = match (&game, &off_line) {
+                        (Some(g), None) if ply > 0 => {
+                            Some((g.board_at(ply - 1), g.plies[ply - 1].mv))
+                        }
+                        _ => None,
+                    };
+                    let last = last.as_ref().map(|(b, m)| (b, *m));
+                    ask(s, a, &board, last, msg, llm, rec)?;
                 }
                 "forget" => {
                     if let Some(s) = coach.as_mut() {
@@ -1036,8 +1043,18 @@ fn bench(
         } else {
             None
         };
+        // `last_move`: the case's position is after it, and questions about
+        // "the move just played" go to the position before it.
+        let last = match (&case.last_move, mistake) {
+            (_, Some(mv)) => Some(mv),
+            (Some(san), None) => Some(
+                notation::parse_san(&before, san)
+                    .with_context(|| format!("case {}: last_move '{san}'", case.id))?,
+            ),
+            (None, None) => None,
+        };
         let mut board = before.clone();
-        if let Some(mv) = mistake {
+        if let Some(mv) = last {
             board.play(mv);
         }
         let mode = match cmd {
@@ -1047,6 +1064,12 @@ fn bench(
             m => bail!("case {}: unknown mode '{m}'", case.id),
         };
         let mut context = position_context(&None, 0, false, &board);
+        if let (Some(mv), None) = (last, mistake) {
+            context = format!(
+                "Last move: {}\n{context}",
+                notation::format_line(&before, &[mv])
+            );
+        }
         if !case.context.is_empty() {
             context = format!("Position: {}\n{context}", case.context);
         }
@@ -1070,7 +1093,9 @@ fn bench(
         let started = std::time::Instant::now();
         let result = s.ask(
             msg,
-            &mut |name, args| trainer_llm::tools::run(a, &board, name, args),
+            &mut |name, args| {
+                trainer_llm::tools::run_with(a, &board, last.map(|m| (&before, m)), name, args)
+            },
             &mut |e| match e {
                 Event::ToolCall { name, arguments } => {
                     tool_calls.push(serde_json::json!({"name": name, "arguments": arguments}));
@@ -1160,6 +1185,7 @@ fn ask(
     s: &mut Session,
     a: &mut Analyzer,
     board: &Board,
+    last: Option<(&Board, cozy_chess::Move)>,
     msg: String,
     llm: &LlmArgs,
     mut rec: coach_log::Recorder,
@@ -1169,7 +1195,7 @@ fn ask(
     let before = s.usage;
     let result = s.ask(
         msg,
-        &mut |name, args| trainer_llm::tools::run(a, board, name, args),
+        &mut |name, args| trainer_llm::tools::run_with(a, board, last, name, args),
         &mut |e| {
             rec.event(&e);
             match e {

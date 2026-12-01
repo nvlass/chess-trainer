@@ -2,7 +2,7 @@
 //! model sees comes from here.
 
 use crate::provider::ToolSpec;
-use cozy_chess::{Board, Square};
+use cozy_chess::{Board, Move, Square};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -73,6 +73,23 @@ pub fn specs() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "move_purpose",
+            description: "What does a move do, in the chess sense of \"prevents\" or \"stops\"? \
+                Compares the move with its side passing: lists the opponent's ideas that a free \
+                move would have allowed and what becomes of each after the move (not_possible, \
+                now_loses = still legal but a mistake, much_weaker, weaker, still_works), with \
+                lines. Use it for \"why was X played\", \"what does X prevent\", \"is X \
+                against Y\". Omit `move` to examine the move just played (the one that led to \
+                the current position): its purpose is about the position BEFORE it.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "move": {"type": "string", "description": "Optional. A move for the side to move now (SAN), to ask what it would do. Omit for the move just played."},
+                    "after_moves": {"type": "string", "description": "Optional, only with `move`: moves (SAN) to play from the current position first."},
+                },
+            }),
+        },
+        ToolSpec {
             name: "position_features",
             description: "Static facts, no evaluation: material, loose (undefended or \
                 insufficiently defended) pieces, pins, open/half-open files, pawn structure \
@@ -132,6 +149,14 @@ struct LinesArgs {
 struct JudgeArgs {
     #[serde(rename = "move")]
     mv: String,
+    #[serde(default)]
+    after_moves: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PurposeArgs {
+    #[serde(default, rename = "move")]
+    mv: Option<String>,
     #[serde(default)]
     after_moves: Option<String>,
 }
@@ -273,7 +298,38 @@ fn run_static(board: &Board, name: &str, raw: &str) -> Option<Result<Value, Stri
 /// Always returns JSON text; failures become `{"error": …}` so the model can
 /// correct itself.
 pub fn run(analyzer: &mut Analyzer, board: &Board, name: &str, raw: &str) -> String {
+    run_with(analyzer, board, None, name, raw)
+}
+
+/// `run`, also knowing the move that led to `board` (and the position before
+/// it), for questions about the move just played.
+pub fn run_with(
+    analyzer: &mut Analyzer,
+    board: &Board,
+    last: Option<(&Board, Move)>,
+    name: &str,
+    raw: &str,
+) -> String {
     let result = run_static(board, name, raw).unwrap_or_else(|| match name {
+        "move_purpose" => args::<PurposeArgs>(raw).and_then(|a| {
+            let (before, mv) = match given(&a.mv) {
+                Some(san) => {
+                    let b = reach(board, &a.after_moves)?;
+                    let mv = notation::parse_move(&b, san).map_err(|e| e.to_string())?;
+                    (b, mv)
+                }
+                None => {
+                    let (b, mv) =
+                        last.ok_or("no move has been played before this position: give `move`")?;
+                    (b.clone(), mv)
+                }
+            };
+            to_value(
+                &analyzer
+                    .move_purpose(&before, mv)
+                    .map_err(|e| e.to_string())?,
+            )
+        }),
         "engine_lines" => args::<LinesArgs>(raw).and_then(|a| {
             let b = reach(board, &a.after_moves)?;
             to_value(&engine_lines(analyzer, &b, a.count.unwrap_or(3))?)

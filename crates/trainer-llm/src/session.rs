@@ -19,6 +19,11 @@ judge_move or test_line, and compare with engine_lines. A common verdict is \
 - If the user asks what is good for a side, use engine_lines and threats, and \
 group candidate moves into ideas (plans) rather than listing moves.
 - threats shows what the side NOT to move would do with a free move.
+- Questions about why a move was played, or what it prevents or stops, are \
+about the position BEFORE it: call move_purpose (no `move` for the move just \
+played). In chess, \"X prevents Y\" means Y no longer works after X (it loses \
+material or its point is gone), not that Y became illegal: never correct a \
+user for saying \"prevents\" about a move that is still legal but now bad.
 
 Scores in tool results: {\"pawns\":X} is an advantage worth X pawns; \
 {\"mate_in\":N} is mate in N moves, negative N means being mated. Fields \

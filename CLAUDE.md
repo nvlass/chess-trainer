@@ -85,6 +85,13 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     (cut to as many of the side's moves), matches via `plan.rs`
     `find_in_line`, and the opponent's null-move threat. `review --explain`
     prints it.
+  - `purpose.rs` `move_purpose`: "what does this move prevent" in the chess
+    sense. The opponent's ideas with a free move (null move before it,
+    MultiPV 5, those worth >= 50 cp more than their best after it), and
+    each after the move: not_possible (illegal, or the capture has nothing
+    to take), now_loses (a mistake now), much_weaker / weaker, still_works.
+    From a user report: the coach said 17.a3 "does not prevent Nb4" because
+    Nb4 stayed legal, and looked at the position after a3 (a2 empty).
   - `plan.rs` `check_plan`: matches plan moves to the engine line by
     `MoveKey` (piece + target square, or castling), so `Rd1` == `Rhd1`;
     verdicts engine_agrees / right_idea_wrong_order / playable_alternative /
@@ -107,6 +114,9 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
   - `tools.rs` tool schemas + dispatch over `Analyzer`/`features`. Every
     tool takes optional `after_moves` (SAN from the current position) so the
     model never writes FENs. Errors go back to the model as `{"error": …}`.
+    `run_with` also gets the move that led to the position (serve, study
+    on the game line, bench `last_move`): `move_purpose` without `move`
+    examines it from the position before it.
   - `session.rs` conversation + tool loop: first turn non-streamed, turns
     after tool results streamed, rounds capped, rollback on error.
   - `modes.rs` the two coaching modes: `bundle()` pre-computes engine lines,

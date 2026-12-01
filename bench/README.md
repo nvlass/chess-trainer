@@ -177,3 +177,20 @@ then passed on deepseek-v4p1-flash and glm-5p3-flash (18/18 plus the new
 case on both, [results/2026-12-01-fireworks-mistakes-changes.jsonl](results/2026-12-01-fireworks-mistakes-changes.jsonl)),
 with about 15% fewer prompt tokens.
 
+### What a move prevents (user report)
+
+Asked "what purpose does a3 serve — is it meant to prevent Nb4, which could
+then take on a2?" (Gukesh–Sindarov, WCh 2026 game 6, after 17.a3; case
+`purpose-wch26-g6-a3`), the coach answered "a3 does not prevent Nb4, it is
+still a legal move" and checked what Nb4 attacks *after* a3, where a2 is
+empty. The user was right: with a free move Black plays 17...Nb4 18.Bd2
+Nxa2+ (-2.31, Stockfish d22), and after 17.a3, 17...Nb4 18.axb4 wins the
+knight. The tools only looked forward from the current position, so the
+model could not see the position before the move. Fix: the `move_purpose`
+tool (the opponent's ideas with a free move and what the move does to each)
+and a prompt rule that "X prevents Y" means Y no longer works, not that it
+is illegal. The case passed on deepseek-v4p1-flash, glm-5p3-flash and
+minimax-m3 (all three: "a3 makes Nb4 lose a piece; Bxa2 is gone"). Full run on deepseek-v4p1-flash with the new tool and rule: 27/28
+([results/2026-12-01-fireworks-move-purpose.jsonl](results/2026-12-01-fireworks-move-purpose.jsonl));
+the one miss, `greek-gift-plan` (no "Bxg5"), failed the same way in two
+earlier deepseek runs.

@@ -15,5 +15,6 @@ pub mod mistakes;
 pub mod notation;
 pub mod pgn;
 pub mod plan;
+pub mod purpose;
 
 pub use cozy_chess::{Board, Color, Move, Piece, Square};

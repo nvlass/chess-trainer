@@ -20,6 +20,10 @@ pub struct Case {
     /// `ask`, `plan`, `explore`, `explore white`, `explore black`, or
     /// `mistake <SAN>`: explain that move, played from `fen`.
     pub mode: String,
+    /// For `ask`: a move (SAN) played from `fen` first; the question is then
+    /// about the position after it, and "the move just played" is this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_move: Option<String>,
     /// The user's words ("I was thinking…").
     #[serde(default)]
     pub text: String,
@@ -223,6 +227,7 @@ mod tests {
             forbid: vec![],
             note: String::new(),
             lang: None,
+            last_move: None,
         };
         let c = check(
             &case,
@@ -261,6 +266,7 @@ mod tests {
             forbid: vec!["good move".into()],
             note: String::new(),
             lang: None,
+            last_move: None,
         };
         let grounding = r#"{"continuation":"4. Qxf7#"}"#;
         let answer = "After Nf6 he plays Qxf7# — mate. Better is g6, then Bb5 and Qd4. \
