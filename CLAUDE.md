@@ -419,7 +419,22 @@ stream only the final explanation.
    repeats whatever was saved, mistakes included. Bench mode `summary`
    with `items`.
 5. Token reductions from (8) if the bench shows "explain all" is costly.
-Release as v0.2.0 (rc first).
+Released v0.2.0 (2026-12-01; rc1–rc6 first). Items 1 and 5 and the
+Greek check moved to later.
+
+**Plan for 0.3.0** (idea from the user, not designed yet):
+- **Q&A training**, stored as a companion file next to the game's PGN (not
+  in the PGN comments). Two forms: (a) the coach asks "what is a good plan
+  here?", the user answers in words, the answer goes through the plan
+  tools (`check_plan`, `test_line`, `move_purpose`) and the coach
+  criticises it from their results; (b) the coach offers three plans —
+  best, average, bad — and the user picks one and explains why; the coach
+  criticises the choice and the reasoning. Rule as everywhere: the three
+  plans come from the engine (e.g. MultiPV candidates / null-move ideas
+  graded by eval loss, grouped as ideas like `drift::summarize`), never
+  invented by the model; the model only words them and judges the user's
+  reasoning against tool facts. Positions to ask about: review marks and
+  drift windows are natural candidates.
 
 ## Style
 

@@ -4,11 +4,12 @@ A local, bring-your-own-model chess trainer. Walk through your games, stop at
 a position, say what you were thinking — and get an answer grounded in
 Stockfish, explained in words.
 
-> **Status:** v0.1.0, the first non-prerelease. A local web UI with a game
-> library, engine review of whole games (`?!` `?` `??`, eval graph), the LLM
-> coach (ask, check my plan, what's good here, explain this mistake) with
-> OpenAI-compatible backends, and PGN in and out. The terminal commands
-> (`review`, `study`) do the same. See [Roadmap](#roadmap).
+> **Status:** v0.2.0. A local web UI with a game library, engine review of
+> whole games (`?!` `?` `??`, slow drift, eval graph), the LLM coach (ask,
+> check my plan, what's good here, explain this mistake or stretch, explain
+> all, key moments) with OpenAI-compatible backends, English or Greek, and
+> PGN in and out. The terminal commands (`review`, `study`) do much the
+> same. See [Roadmap](#roadmap).
 
 ## Design rule
 
@@ -308,7 +309,7 @@ Done:
 - [x] Release binaries per OS from CI, installers, Stockfish download on
       first run (v0.1.0)
 
-Next (0.2.0):
+Done in 0.2.0:
 
 - [x] Languages: Greek for the interface and the coach's answers (one
       setting; moves stay in standard notation)
@@ -318,6 +319,15 @@ Next (0.2.0):
       the engine wanted Y, because Z")
 - [x] Explain all: explain every marked move of a reviewed game, with a cost
       estimate first, progress and cancel; "key moments" summary
+- [x] Annotations under the board: the current move's marks and coach
+      answers in full
+
+Next (0.3.0):
+
+- [ ] Q&A training, saved next to the game: the coach asks "what is a good
+      plan here?" and you answer, or it offers three plans (from the
+      engine: one best, one average, one bad) and you pick one and say why;
+      the engine and the coach then criticise your answer
 
 Later:
 
