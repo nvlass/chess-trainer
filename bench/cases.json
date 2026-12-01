@@ -392,5 +392,40 @@
     ],
     "forbid": [],
     "note": "A stretch given explicitly (not found by the review at 75 cp: 0.61 pawns with a clear hash): four unmarked White moves, the knight going c3-d1-c3. The engine's first move is not stable (d22: 18.Ra2 +1.59, Ra3 +1.54, b3 +1.50), so the case checks the plan."
+  },
+  {
+    "id": "summary-wch26-g6",
+    "fen": "r5k1/pp2p1bp/1nq3p1/n2b4/3pNB2/P2B1Q2/1PP2PPP/2KR3R w - - 7 21",
+    "context": "Gukesh–Sindarov, World Championship 2026, game 6 (0-1)",
+    "mode": "summary",
+    "text": "",
+    "items": [
+      {
+        "moment": "21. Qe2?",
+        "kind": "mistake",
+        "eval_before_text": "roughly equal (+0.00 pawns)",
+        "eval_after_text": "Black is clearly better (-1.46 pawns)",
+        "explanation": "**21. Qe2 was a mistake of the \"worse despite material\" kind** — it looks harmless and even unpins the knight, but the engine drops White from roughly equal to clearly worse (Black about -1.33 pawns, versus +0.04 after 21. Rhe1).\n\nWhat goes wrong: after **21. Qe2 Rc8 22. h4 Nbc4 23. Bd2 Nxb2 24. Kxb2 Qb6+ 25. Bb4 Nc4+**, Black's knights and queen crash into White's queenside and the king is dragged out. Curiously, this line ends with White two points of material to the good (a knight for a pawn), yet the engine still rates it worse — the point is not material here, it is that White's pieces are tied up and the king is exposed.\n\nBetter was **21. Rhe1**: after **21... Nb3+ 22. Kb1 Nc5 23. Qe2 Nxd3 24. Rxd3 Rc8 25. h4 Na4** White simply trades a bishop for a knight and stays roughly equal. The rook on e1 is the useful move; the queen move is the wrong move order.\n\nThe only static change the move made was a *good* one: it ended the pin of the e4 knight by the d5 bishop against the f3 queen. So the problem is not a static feature — it is what the lines show."
+      },
+      {
+        "moment": "23. Qg4??",
+        "kind": "mistake",
+        "eval_before_text": "Black is slightly better (-0.96 pawns)",
+        "eval_after_text": "Black is winning (-4.97 pawns)",
+        "explanation": "23. Qg4 was a blunder. The engine calls it \"worse despite material\": after it Black is winning (-5.15 pawns), while after 23. h4 Black is only clearly better (-1.01). What goes wrong: 23. Qg4 Na4 24. b4 Ncb2 25. Qh3 e5 26. Bg5 Bb3 27. Nc5 — Black's knights land on a4 and b2, and the queen has to retreat to h3, so White's activity evaporates while Black's pieces dominate. Better was 23. h4: 23... e5 24. Bg5 h6 25. b3 Nxa3 26. Be7 — White gains space on the kingside and gets the bishop to e7, attacking the knight on a3. That keeps the damage to about one pawn. Note the oddity: the played line actually ends one point *better* for White in material than the best line (equal trades versus losing a pawn), yet the engine rates it far worse — so the problem is not material in these lines but the position White is left with. The analysis lists no pin or loose-piece change for White, so the reason lies in the lines themselves, not in a static feature."
+      },
+      {
+        "moment": "25. Bxc4?",
+        "kind": "mistake",
+        "eval_before_text": "Black is winning (-6.68 pawns)",
+        "eval_after_text": "Black is winning (-8.52 pawns)",
+        "explanation": "25. Bxc4 was a mistake that simply loses material — it hangs the bishop that just moved, and Black is winning by 7.68 pawns afterwards (6.02 after the better 25. Rd1). What goes wrong: 25. Bxc4 Qxc4 — the Black queen on c6 takes the bishop on c4 and now attacks the c2 pawn and the e2 rook. Then 26. Bg3 d3 27. Nf6+ Bxf6 28. Qxc4 Bxc4 29. Rd2 Na4, and White is three points down compared with before the move: White has lost a bishop. Better was 25. Rd1, moving the rook from h1 to d1. After 25... Rf8 26. Ng5 Nxd3+ 27. Rxd3 e5 28. Bd2 h5 29. Qh4 Rc8, material stays level — the knight on b2 is met by the rook, not by giving up a bishop. This was not a threat before the move — 25. Bxc4 itself allowed 25... Qxc4. The move did achieve something (it pinned the Black bishop on d5 against the king, and the a3 pawn is no longer loose), but the only change for the worse is that the bishop on c4 became loose, and that is exactly what Black took."
+      }
+    ],
+    "expect": [
+      "Qg4"
+    ],
+    "forbid": [],
+    "note": "Key moments from three saved explanations (21.Qe2? from the mistake bench, 23.Qg4?? and 25.Bxc4? from Explain all, deepseek). The decisive swing is 23.Qg4?? (-0.96 to -4.97); the summary must add no move the explanations do not contain (grounding check) and calls no tools."
   }
 ]

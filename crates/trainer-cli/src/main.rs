@@ -1071,7 +1071,7 @@ fn bench(
             None
         };
         let mode = match cmd {
-            "ask" | "mistake" | "drift" => None,
+            "ask" | "mistake" | "drift" | "summary" => None,
             "plan" => Some(Mode::CheckPlan),
             "explore" => Some(Mode::Explore(explore_side(rest, board.side_to_move()).0)),
             m => bail!("case {}: unknown mode '{m}'", case.id),
@@ -1090,6 +1090,7 @@ fn bench(
             context = format!("Moves: {}\n{context}", notation::format_line(&before, mvs));
         }
         let msg = match (mode, mistake) {
+            _ if cmd == "summary" => modes::summary_message(&context, &case.items),
             _ if stretch.is_some() => {
                 let mvs = stretch.as_ref().expect("checked");
                 let last_ply = mvs.len() - (mvs.len() + 1) % 2;
@@ -1109,6 +1110,9 @@ fn bench(
             }
         };
         let mut s = llm.session()?;
+        if cmd == "summary" {
+            s.max_tool_rounds = 0;
+        }
         // The language instruction's examples are not grounding.
         let mut grounding = msg.clone();
         let lang = case.lang.or(llm.lang).unwrap_or_default();

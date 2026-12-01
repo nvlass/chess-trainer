@@ -187,6 +187,12 @@ conversation, so earlier answers are not resent, and is saved on its move.
 It shows progress and can be cancelled. With a cheap model, an explanation
 costs about $0.001.
 
+**Key moments** then sums the game up from the explanations saved so far:
+the moments that mattered, in order, with the evaluations around them, and
+which one decided the game. It adds nothing new (no tools, no new moves),
+so it is only as good as the saved explanations; it is saved at the start
+of the game.
+
 **Library.** *Save* keeps the game in your library — a folder of PGN files
 in your user data folder (macOS: `~/Library/Application
 Support/chess-trainer/library/`; sub-folders are folders in the library,
@@ -305,7 +311,7 @@ Next (0.2.0):
       the engine's plan, and explain the difference ("you were pursuing X,
       the engine wanted Y, because Z")
 - [x] Explain all: explain every marked move of a reviewed game, with a cost
-      estimate first, progress and cancel; optional "key moments" summary
+      estimate first, progress and cancel; "key moments" summary
 
 Later:
 

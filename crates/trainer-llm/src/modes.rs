@@ -267,6 +267,37 @@ pub fn drift_message(
     m
 }
 
+/// One saved explanation for the key-moments summary: the moment ("23.
+/// Qg4??", "6... Nbd7 – 9... Nb6"), its kind, the evaluations around it
+/// (worded by the caller from saved engine evals) and the answer text.
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct SummaryItem {
+    pub moment: String,
+    /// `mistake` or `drift`.
+    pub kind: String,
+    pub eval_before_text: Option<String>,
+    pub eval_after_text: Option<String>,
+    pub explanation: String,
+}
+
+pub const SUMMARY_INSTRUCTIONS: &str = "Mode: KEY MOMENTS OF THE GAME.\n\
+Below are the explanations already given for this game's key moments (marked mistakes \
+and stretches of slow drift), in game order, each with the evaluation before and after \
+it. Write a short summary of how the game was decided:\n\
+1. 3–6 bullet points in game order, one per moment that mattered most (leave out moments \
+that changed little), each naming the moment and saying in one sentence what happened \
+there, taken from its explanation.\n\
+2. One closing sentence: which moment decided the game, judged by the evaluations.\n\
+Use only what the explanations and evaluations below say: no new moves, lines, threats, \
+plans or evaluations, and no tools. Refer to the sides as White and Black. At most about \
+200 words.";
+
+/// The user turn for the key-moments summary.
+pub fn summary_message(context: &str, items: &[SummaryItem]) -> String {
+    let json = serde_json::to_string(items).unwrap_or_default();
+    format!("{context}\n{SUMMARY_INSTRUCTIONS}\n\nSaved explanations (in game order):\n{json}\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

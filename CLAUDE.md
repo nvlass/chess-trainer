@@ -405,8 +405,14 @@ stream only the final explanation.
    resent, the user's conversation untouched; costs still go into the
    session total); progress + cancel. Measured: ~$0.001 per item on
    deepseek. Known limit: cancel stops the page, but the answer in flight
-   still finishes on the server (billed, not saved). Still open: the
-   optional key-moments summary.
+   still finishes on the server (billed, not saved). Done: "Key moments":
+   the page collects the main line's saved explanations (notes, or loaded
+   "Coach (…), mistake/drift: …" comments) with the saved evals around
+   each; coach `mode: "summary"` (`modes::summary_message`) words the
+   evals on the server, runs fresh with `max_tool_rounds = 0` (no tools),
+   and the answer is a note on the root (the PGN's opening comment). It
+   repeats whatever was saved, mistakes included. Bench mode `summary`
+   with `items`.
 5. Token reductions from (8) if the bench shows "explain all" is costly.
 Release as v0.2.0 (rc first).
 

@@ -1038,6 +1038,32 @@ struct CoachReq {
     /// earlier answers are not resent, and the user's conversation is kept.
     #[serde(default)]
     fresh: bool,
+    /// For `summary`: the saved explanations, in game order.
+    #[serde(default)]
+    summary: Vec<SummaryReq>,
+}
+
+#[derive(Deserialize)]
+struct SummaryReq {
+    moment: String,
+    kind: String,
+    /// Saved engine evals (White's view), shaped like `Score`.
+    #[serde(default)]
+    eval_before: Option<Value>,
+    #[serde(default)]
+    eval_after: Option<Value>,
+    explanation: String,
+}
+
+/// `{"pawns": x}` / `{"mate_in": n}` (White's view) in words.
+fn eval_words(v: &Option<Value>) -> Option<String> {
+    let v = v.as_ref()?;
+    let score = if let Some(p) = v.get("pawns").and_then(Value::as_f64) {
+        trainer_core::engine::Score::Cp((p * 100.0).round() as i32)
+    } else {
+        trainer_core::engine::Score::Mate(v.get("mate_in")?.as_i64()? as i32)
+    };
+    Some(score.describe_white())
 }
 
 fn context(r: &CoachReq, start: &Board, moves: &[cozy_chess::Move], board: &Board) -> String {
@@ -1227,6 +1253,25 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
         (before, mv)
     });
     let explain = r.mode == "mistake";
+    let summary = if r.mode == "summary" {
+        if r.summary.is_empty() {
+            return bad("summary needs saved explanations: use Explain or Explain all first");
+        }
+        Some(
+            r.summary
+                .iter()
+                .map(|i| modes::SummaryItem {
+                    moment: i.moment.clone(),
+                    kind: i.kind.clone(),
+                    eval_before_text: eval_words(&i.eval_before),
+                    eval_after_text: eval_words(&i.eval_after),
+                    explanation: i.explanation.clone(),
+                })
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        None
+    };
     let stretch = if r.mode == "drift" {
         match r.stretch {
             Some([a, b]) if a >= 1 && b >= a && b <= moves.len() && (b - a) % 2 == 0 => {
@@ -1241,7 +1286,7 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
         return bad("explain needs a move: step to the move first");
     }
     let mode = match r.mode.as_str() {
-        "ask" | "mistake" | "drift" => None,
+        "ask" | "mistake" | "drift" | "summary" => None,
         "plan" => Some(Mode::CheckPlan),
         "explore" => Some(Mode::Explore(match r.side.as_deref() {
             Some("white") => cozy_chess::Color::White,
@@ -1250,7 +1295,12 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
         })),
         m => return bad(format!("unknown mode '{m}'")),
     };
-    if mode.is_none() && !explain && stretch.is_none() && r.text.trim().is_empty() {
+    if mode.is_none()
+        && !explain
+        && stretch.is_none()
+        && summary.is_none()
+        && r.text.trim().is_empty()
+    {
         return bad("ask needs a question");
     }
     let ctx = context(&r, &start, &moves, &board);
@@ -1261,7 +1311,9 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
             mode,
             explain,
             stretch,
-            fresh: r.fresh,
+            // The summary never carries the conversation and calls no tools.
+            fresh: r.fresh || summary.is_some(),
+            summary,
         };
         if let Err(e) = run_coach(&app, &tx, &board, &ctx, job, &r.text) {
             send(&tx, "error", json!({ "message": e }));
@@ -1285,6 +1337,7 @@ struct Job {
     explain: bool,
     stretch: Option<Stretch>,
     fresh: bool,
+    summary: Option<Vec<modes::SummaryItem>>,
 }
 
 fn run_coach(
@@ -1301,6 +1354,7 @@ fn run_coach(
         explain,
         stretch,
         fresh,
+        summary,
     } = job;
     // "Explain this move" is about the last move of the path.
     let mistake = if explain { last.clone() } else { None };
@@ -1314,7 +1368,13 @@ fn run_coach(
     let mut coach = (!fresh).then(|| lock(&app.coach));
     let mut temp = None;
     let s: &mut Session = match coach.as_mut() {
-        None => temp.insert(new_session()?),
+        None => {
+            let s = temp.insert(new_session()?);
+            if summary.is_some() {
+                s.max_tool_rounds = 0;
+            }
+            s
+        }
         Some(c) => {
             if c.is_none() {
                 **c = Some(new_session()?);
@@ -1329,6 +1389,7 @@ fn run_coach(
     }
     let engine = || app.engine();
     let msg = match (mode, &mistake) {
+        _ if summary.is_some() => modes::summary_message(ctx, summary.as_deref().expect("checked")),
         _ if stretch.is_some() => {
             let (start, moves, a, b) = stretch.as_ref().expect("checked");
             send(
@@ -1361,6 +1422,8 @@ fn run_coach(
             "mistake".to_string()
         } else if stretch.is_some() {
             "drift".to_string()
+        } else if summary.is_some() {
+            "summary".to_string()
         } else {
             crate::coach_log::mode_label(mode)
         },

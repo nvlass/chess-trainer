@@ -220,6 +220,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
 
     <div class="panel">
       <h2>Moves <span class="grow"></span><span class="hint" id="reviewStatus"></span>
+        <button id="btnSummary" hidden title="The coach sums up the game's key moments from the explanations saved so far (it adds nothing new); saved at the start of the game">Key moments</button>
         <button id="btnExplainAll" hidden title="The coach explains every ? and ?? and every stretch of slow drift that has no explanation yet, one after another; each answer is saved on its move">Explain all</button>
         <button id="btnReview" title="The engine judges every move of the main line: marks ?! ? ??, evaluations, and its better line at each mistake as a variation">Review game</button></h2>
       <svg id="evalGraph" viewBox="0 0 1000 60" preserveAspectRatio="none" hidden></svg>
@@ -668,7 +669,7 @@ function renderMoves() {
     }
   }
   addLine(box, S.root, true)
-  renderGraph(); updateExplain(); updateStretch(); updateExplainAll()
+  renderGraph(); updateExplain(); updateStretch(); updateExplainAll(); updateSummary()
   if (!box.childNodes.length) { const h = document.createElement("span"); h.className = "hint"; h.textContent = t("No moves yet."); box.append(h) }
   box.querySelector(".cur")?.scrollIntoView({block: "nearest"})
 }
@@ -1123,13 +1124,13 @@ function alertMsg(text) {
 }
 function setBusy(b) {
   S.busy = b
-  for (const id of ["btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnExplain", "btnStretch", "btnForget", "modelSel"]) $(id).disabled = b
+  for (const id of ["btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnExplain", "btnStretch", "btnSummary", "btnForget", "modelSel"]) $(id).disabled = b
 }
 
 // `opts` (Explain all): `at` = the marked move, or `stretch` = {from, to, node};
 // `fresh` = answer in a new conversation; `signal` cancels.
 async function coach(mode, side, opts = {}) {
-  const auto = !!(opts.at || opts.stretch)
+  const auto = !!(opts.at || opts.stretch || opts.summary)
   const text = auto ? "" : $("question").value.trim()
   if ((mode === "ask" || mode === "plan") && !text) { $("question").focus(); return }
   const target = opts.at || S.cur
@@ -1138,7 +1139,8 @@ async function coach(mode, side, opts = {}) {
   const label = {ask: t("Ask"), plan: t("Check my plan"),
                  explore: t(side === "white" ? "What's good for White?" : "What's good for Black?"),
                  mistake: mode === "mistake" ? t("Explain {move}", {move: moveName(target)}) : "",
-                 drift: st ? t("Explain {from} – {to}", {from: plainMoveName(main[st.from]), to: plainMoveName(main[st.to])}) : ""}[mode]
+                 drift: st ? t("Explain {from} – {to}", {from: plainMoveName(main[st.from]), to: plainMoveName(main[st.to])}) : "",
+                 summary: t("Key moments")}[mode]
   const u = document.createElement("div"); u.className = "msg user"
   const ml = document.createElement("div"); ml.className = "mode"; ml.textContent = auto ? label : `${label} · ${moveLabel()}`
   u.append(ml); if (text) u.append(document.createTextNode(text))
@@ -1152,6 +1154,12 @@ async function coach(mode, side, opts = {}) {
   let answer = "", lastChip = null, ok = false
   let body = {start_fen: S.game.start_fen, ...pathUci(target), title: S.game.title, mode, side, text, fresh: !!opts.fresh}
   let at = target
+  if (mode === "summary") {
+    // The whole game for context; the answer goes at the start of the game.
+    const moves = main.map(n => n.uci)
+    body = {...body, moves, game_moves: moves.length, summary: opts.summary, fresh: true}
+    at = S.root
+  }
   if (mode === "drift") {
     // The stretch's game moves up to its last move; the answer goes on its first move.
     if (!st) { if (!auto) setBusy(false); return false }
@@ -1179,7 +1187,7 @@ async function coach(mode, side, opts = {}) {
         if (!data.empty && answer.trim()) {
           ok = true
           at.notes.push({model: data.model, mode: mode === "explore" ? `explore ${side}` : mode,
-                         question: mode === "mistake" || mode === "drift" ? [label, text].filter(Boolean).join(": ") : text, answer})
+                         question: mode === "mistake" || mode === "drift" ? [label, text].filter(Boolean).join(": ") : mode === "summary" ? "" : text, answer})
           renderMoves(); markDirty()
         }
         if (data.empty) {
@@ -1236,11 +1244,45 @@ async function explainAll() {
     $("reviewStatus").textContent = t("Explaining {n}/{total}…", {n: k + 1, total: items.length})
     if (await coach(it.mode, null, {at: it.at, stretch: it.stretch, fresh: true, signal: ctl.signal})) done++
   }
-  S.explainAll = null; setBusy(false); $("btnReview").disabled = false
+  S.explainAll = null; setBusy(false); $("btnReview").disabled = false; updateSummary()
   $("reviewStatus").textContent = S.root === root ? t("Explained {done} of {total}.", {done, total: items.length}) : ""
   updateExplainAll()
 }
 $("btnExplainAll").onclick = explainAll
+
+// --- key moments -------------------------------------------------------------
+// The explanations saved on the main line, in game order: a note from this
+// session, or one loaded back as a comment "Coach (…), mistake: "…": text".
+const SAVED_NOTE = /Coach(?: \(([^)]*)\))?, (mistake|drift): "[^"]*": ([\s\S]*?)(?=\s*Coach(?: \([^)]*\))?, |$)/g
+function savedExplanations(n) {
+  const out = n.notes.filter(x => x.mode === "mistake" || x.mode === "drift").map(x => ({kind: x.mode, text: x.answer}))
+  for (const m of (n.comment || "").matchAll(SAVED_NOTE)) out.push({kind: m[2], text: m[3].trim()})
+  return out
+}
+function summaryItems() {
+  const main = mainLine(), spans = stretches(main), out = []
+  main.forEach((n, i) => {
+    for (const e of savedExplanations(n)) {
+      const st = e.kind === "drift" ? spans.find(x => x.from === i) : null
+      const last = st ? main[st.to] : n
+      out.push({moment: st ? `${plainMoveName(n)} – ${plainMoveName(last)}` : moveName(n), kind: e.kind,
+                eval_before: n.parent.eval_white, eval_after: last.eval_white, explanation: e.text})
+    }
+  })
+  return out
+}
+function updateSummary() {
+  const n = summaryItems().length
+  $("btnSummary").hidden = !n || !!S.review || !!S.explainAll
+}
+async function keyMoments() {
+  const items = summaryItems()
+  if (!items.length || S.busy) return
+  setBusy(true)
+  await coach("summary", null, {summary: items})
+  setBusy(false); updateSummary()
+}
+$("btnSummary").onclick = keyMoments
 const num = n => n.toLocaleString(LANG)
 function usageText(d) {
   let s = t("{n} prompt", {n: num(d.prompt_tokens)})
@@ -1531,7 +1573,7 @@ function setLang(code) {
   renderSfHint()
   if (S.spentArgs) showSpent(...S.spentArgs)
   libStatus()
-  if (S.cur) { updateExplain(); updateStretch(); updateExplainAll(); refresh(false) }
+  if (S.cur) { updateExplain(); updateStretch(); updateExplainAll(); updateSummary(); refresh(false) }
   loadModels().catch(e => { $("modelNote").textContent = t(e.message) })
 }
 $("langSel").onchange = async e => {

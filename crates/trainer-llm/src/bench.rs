@@ -20,6 +20,9 @@ pub struct Case {
     /// `ask`, `plan`, `explore`, `explore white`, `explore black`, or
     /// `mistake <SAN>`: explain that move, played from `fen`.
     pub mode: String,
+    /// For `summary`: the saved explanations the summary is built from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<crate::modes::SummaryItem>,
     /// For `drift`: the stretch's moves (SAN, both sides) from `fen`; the
     /// coach explains them as one stretch of the side to move in `fen`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -233,6 +236,7 @@ mod tests {
             lang: None,
             last_move: None,
             moves: None,
+            items: Vec::new(),
         };
         let c = check(
             &case,
@@ -273,6 +277,7 @@ mod tests {
             lang: None,
             last_move: None,
             moves: None,
+            items: Vec::new(),
         };
         let grounding = r#"{"continuation":"4. Qxf7#"}"#;
         let answer = "After Nf6 he plays Qxf7# — mate. Better is g6, then Bb5 and Qd4. \

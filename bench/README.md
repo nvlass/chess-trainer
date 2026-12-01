@@ -217,3 +217,12 @@ results, see CLAUDE.md). Full run on deepseek-v4p1-flash after that change:
 the misses were the drift `forbid` above and "his" in
 `mistake-opera-positional`, which deepseek also wrote in an earlier run.
 
+### Key moments
+
+Mode `summary` with `items` (saved explanations with worded evals): the
+coach sums the game up from them, with no tools. Case `summary-wch26-g6`
+(three explanations from Gukesh–Sindarov game 6; the swing is 23.Qg4??):
+deepseek-v4p1-flash, glm-5p3-flash and minimax-m3 3/3, no invented moves,
+$0.0006–0.0014
+([results/2026-12-01-fireworks-summary.jsonl](results/2026-12-01-fireworks-summary.jsonl)).
+
