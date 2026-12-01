@@ -4,10 +4,11 @@ A local, bring-your-own-model chess trainer. Walk through your games, stop at
 a position, say what you were thinking — and get an answer grounded in
 Stockfish, explained in words.
 
-> **Status:** early. The engine, notation, PGN and position-feature layers work
-> and are tested; the LLM coach (`ask`, `plan`, `explore`) runs in the terminal
-> (`study`) and in a local web UI (`serve`), with OpenAI-compatible backends.
-> See [Roadmap](#roadmap).
+> **Status:** v0.1.0, the first non-prerelease. A local web UI with a game
+> library, engine review of whole games (`?!` `?` `??`, eval graph), the LLM
+> coach (ask, check my plan, what's good here, explain this mistake) with
+> OpenAI-compatible backends, and PGN in and out. The terminal commands
+> (`review`, `study`) do the same. See [Roadmap](#roadmap).
 
 ## Design rule
 
@@ -18,7 +19,7 @@ from a UCI engine (Stockfish), static facts from `trainer-core::features`. The
 LLM's job is to turn your intent ("I wanted to open the f-file") into testable
 moves, call these tools, and narrate the results.
 
-## Two coaching modes (planned)
+## Coaching modes
 
 1. **Check my plan** — you state an idea; it is turned into concrete moves and
    tested (`judge`, `try`, refutations) and compared with the engine's best.
@@ -28,8 +29,13 @@ moves, call these tools, and narrate the results.
    of moves. Asking about the side not to move uses a null move ("what would
    White do with a free tempo?").
 
-Each mode is a system prompt plus a pre-computed analysis bundle, so the model
-needs only a few tool calls — which matters for local models.
+3. **Explain this mistake** — on a move the review marked `?!` `?` or `??`:
+   code first classifies the mistake (allows or misses a mate, loses
+   material, misses a material win, ignores a threat, positional) with the
+   lines that show it; the model explains those facts.
+
+Each mode sends a pre-computed analysis bundle with the question, so the model
+needs only a few tool calls (often none) — which matters for local models.
 
 ## Install
 
@@ -224,12 +230,17 @@ Global options: `--depth N` (default 18), `--movetime MS`, `--json`, `--ascii`.
 crates/
   trainer-core/     library
     notation.rs     SAN/UCI parsing and formatting (lenient: !?, 0-0, e.p.)
-    pgn.rs          PGN reader: tags, main line, comments, NAGs (variations skipped for now)
+    pgn.rs          PGN reader and writer: tags, comments, NAGs, variations
     engine.rs       synchronous UCI client, MultiPV, score handling
     features.rs     loose pieces, pins (absolute/relative), files, pawn structure, king safety
     analysis.rs     judge a move, test a line, threats (null move), review a game; cached
+    plan.rs         compare a plan's moves with the engine line
+    mistakes.rs     classify a mistake from engine lines and material
     board_view.rs   text board for terminals and prompts
-  trainer-cli/      `chess-trainer` binary
+  trainer-llm/      LLM layer: provider trait, OpenAI-compatible backend, tools,
+                    tool loop, coaching modes, model presets, benchmark
+  trainer-cli/      `chess-trainer` binary: CLI, web UI (`web/`), settings,
+                    library, Stockfish download, coach log
 examples/opera.pgn  Morphy – Duke Karl / Count Isouard, Paris 1858
 ```
 
@@ -238,26 +249,43 @@ and skip themselves when none is installed.
 
 ## Roadmap
 
+Done:
+
 - [x] LLM layer: tool schemas over `analysis`/`features`, tool-calling loop
 - [x] Providers: OpenAI-compatible (Fireworks, OpenRouter,
-      llama.cpp `llama-server`, …). Notes for Fireworks: usage arrives in the
-      last stream chunk; set `context_length_exceeded_behavior: "error"`;
-      accumulate streamed tool calls by `index` *and* `id`; strip reasoning
-      (`reasoning_content` / `<think>`). Tool-calling turns non-streaming,
-      only the final explanation streamed.
-- [ ] Anthropic provider (the trait is ready)
+      llama.cpp `llama-server`, Ollama, LM Studio), Settings dialog, local
+      server detection
 - [x] Modes: "check my plan" and "what's good here", with pre-computed bundles
-- [ ] Maia (via lc0) for human-likely moves at a given rating
 - [x] Local web UI: `chess-trainer serve` — `axum` server + one static page
       with [cm-chessboard](https://github.com/shaack/cm-chessboard) (MIT),
       embedded in the binary
-- [ ] PGN side variations, PGN export of annotated games
-- [ ] Release binaries per OS from CI
 - [x] A small benchmark: positions + "I was thinking…" notes, run per backend
-  (`chess-trainer bench`, see [bench/README.md](bench/README.md))
-- [ ] Saved analyses: store questions, the analysis bundle and the coach's
-      answers per position; review and revisit them later, and re-run a saved
-      question with a different model to compare
+      (`chess-trainer bench`, see [bench/README.md](bench/README.md))
+- [x] Model presets with prices, cost per answer and per session
+- [x] PGN variations and export; saved analyses: game library with
+      autosave and folders, coach answers and evals kept as PGN comments
+- [x] Review game: `?!` `?` `??`, evals, better lines, eval graph
+- [x] Explain this mistake: classified in code, narrated by the coach
+- [x] Release binaries per OS from CI, installers, Stockfish download on
+      first run (v0.1.0)
+
+Next (0.2.0):
+
+- [ ] Plan drift: flag stretches of several moves whose combined loss is
+      large although no single move is marked, compare the moves played with
+      the engine's plan, and explain the difference ("you were pursuing X,
+      the engine wanted Y, because Z")
+- [ ] Explain all: explain every marked move of a reviewed game, with a cost
+      estimate first, progress and cancel; optional "key moments" summary
+
+Later:
+
+- [ ] Fewer tokens per question: lighter bundle for `ask`, compact tool
+      output, drop old analysis from the conversation history
+- [ ] Re-run a saved question with another model or depth to compare
+- [ ] Anthropic provider (the trait is ready)
+- [ ] Maia (via lc0) for human-likely moves at a given rating
+- [ ] Homebrew tap, update check, signed binaries
 
 ## Licensing
 

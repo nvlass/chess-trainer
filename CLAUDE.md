@@ -223,7 +223,7 @@ stream only the final explanation.
    Croissant both show the coach notes as plain-text comments (as
    intended). Whether either draws an eval graph from `%eval` was not
    reported.
-8. **Model selector and coach cost control** (next, before 7). Rule: never
+8. **Model selector and coach cost control**. Rule: never
    cut an analysis halfway. Limits only ever end the *tool* phase; the answer
    itself always gets its full `max_tokens`. Agreed: record and show costs;
    no budgets that lower quality without the user choosing them.
@@ -330,8 +330,22 @@ stream only the final explanation.
       progress + cancel like the review; optional "key moments" summary
       built only from the saved explanations.
     Released v0.1.0 (2026-12-01) with library, review, folders, (1) and
-    (2); the arm64 macOS build needed "Re-run failed jobs" again. Next
-    version: 0.2.0 (rolling window (3), "explain all" (4)).
+    (2); the arm64 macOS build needed "Re-run failed jobs" again.
+
+**Plan for 0.2.0** (in order; README's Roadmap mirrors it):
+1. Bench cases per mistake kind for `review --explain` facts (1), and
+   `mistake` mode in `study`.
+2. Rolling window (3) in `trainer-core`: pure window detection over the
+   review's per-move evals (test with a concrete game), then the plan
+   comparison via `plan.rs`; `review --explain` prints flagged windows.
+3. Window coach mode + page: bracket on the eval graph, "Explain this
+   stretch" button, answer saved as a note on the window's first move;
+   bench cases.
+4. "Explain all" (4): cost estimate from preset prices and the bench's
+   tokens per mistake case, confirm, progress + cancel; then the optional
+   key-moments summary.
+5. Token reductions from (8) if the bench shows "explain all" is costly.
+Release as v0.2.0 (rc first).
 
 ## Style
 
