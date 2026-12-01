@@ -333,6 +333,34 @@ stream only the final explanation.
     (2); the arm64 macOS build needed "Re-run failed jobs" again.
 
 **Plan for 0.2.0** (in order; README's Roadmap mirrors it):
+0. **Languages: Greek** (first, so later UI is written localized; goes into
+   0.2.0-rc1). One setting changes the interface and the narration.
+   - Setting: `language` ("en" | "el") in the settings file (`Settings`,
+     settings.rs), returned by `/api/info`, saved by a selector in the page
+     header (and in Settings); `--lang` / `$CHESS_TRAINER_LANG` for
+     `study`/`bench`. Default "en"; no locale guessing.
+   - UI: no build step, so a plain string table per language
+     (`web/i18n/en.json`, `el.json`, listed in `ASSETS`), a `t(key)` helper
+     and `data-i18n` attributes; switching re-renders without reload.
+     Missing keys fall back to English.
+   - Narration: one line in the user turn ("Write your answer in Greek. Keep
+     moves in standard SAN with English piece letters (N, B, R, Q, K).")
+     next to the mode instructions, so a language switch mid-conversation
+     works like a mode switch. Tool output, facts and `*_in_words` stay
+     English — the model translates prose, never chess. Keeping SAN in
+     English letters keeps the bench's ungrounded-move check working.
+   - Code-written text: review comments ("Mistake. Nf6 was best.") come
+     from a small per-language table in Rust, chosen by the setting when
+     written; the page's `REVIEW_TEXT` regex (re-review replaces its own
+     comment) must match every language. Coach notes keep their language.
+   - Models: presets get a `languages` field (tested ones only); the
+     selector warns when the current model is not marked for Greek. Bench:
+     Greek variants of a few cases (`lang` per case), checks that the
+     answer is mostly Greek letters plus the usual grounding checks; run on
+     the presets to decide which ones get "el".
+   - Glossary for consistent Greek chess terms in the instruction
+     (e.g. pin = καρφί, fork = διπλή επίθεση, exchange = ποιότητα); have a
+     Greek player check the UI strings and a few answers.
 1. Bench cases per mistake kind for `review --explain` facts (1), and
    `mistake` mode in `study`.
 2. Rolling window (3) in `trainer-core`: pure window detection over the

@@ -271,6 +271,8 @@ Done:
 
 Next (0.2.0):
 
+- [ ] Languages: Greek for the interface and the coach's answers (one
+      setting; moves stay in standard notation). Best with the larger models
 - [ ] Plan drift: flag stretches of several moves whose combined loss is
       large although no single move is marked, compare the moves played with
       the engine's plan, and explain the difference ("you were pursuing X,
