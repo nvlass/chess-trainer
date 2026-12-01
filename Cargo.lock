@@ -155,7 +155,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "chess-trainer"
-version = "0.2.0-rc5"
+version = "0.2.0-rc6"
 dependencies = [
  "anyhow",
  "axum",
@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "trainer-core"
-version = "0.2.0-rc5"
+version = "0.2.0-rc6"
 dependencies = [
  "cozy-chess",
  "serde",
@@ -1077,7 +1077,7 @@ dependencies = [
 
 [[package]]
 name = "trainer-llm"
-version = "0.2.0-rc5"
+version = "0.2.0-rc6"
 dependencies = [
  "cozy-chess",
  "serde",
