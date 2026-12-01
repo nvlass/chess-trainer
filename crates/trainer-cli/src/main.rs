@@ -487,7 +487,7 @@ fn main() -> Result<()> {
                         &trainer_core::drift::side_losses(&review, side),
                     );
                     for w in &windows {
-                        let r = a.drift_report(&g.start, &plies, &review, w)?;
+                        let r = a.drift_report(&g.start, &plies, w.first_ply, w.last_ply)?;
                         if cli.json {
                             println!("{}", serde_json::to_string_pretty(&r)?);
                             continue;
@@ -1057,8 +1057,21 @@ fn bench(
         if let Some(mv) = last {
             board.play(mv);
         }
+        // "drift": the case's `moves` are the stretch, played from `fen`.
+        let stretch = if cmd == "drift" {
+            let line = case
+                .moves
+                .as_deref()
+                .with_context(|| format!("case {}: drift needs `moves`", case.id))?;
+            let (mvs, end) = notation::parse_line(&before, line)
+                .map_err(|e| anyhow::anyhow!("case {}: moves: {e}", case.id))?;
+            board = end;
+            Some(mvs)
+        } else {
+            None
+        };
         let mode = match cmd {
-            "ask" | "mistake" => None,
+            "ask" | "mistake" | "drift" => None,
             "plan" => Some(Mode::CheckPlan),
             "explore" => Some(Mode::Explore(explore_side(rest, board.side_to_move()).0)),
             m => bail!("case {}: unknown mode '{m}'", case.id),
@@ -1073,7 +1086,18 @@ fn bench(
         if !case.context.is_empty() {
             context = format!("Position: {}\n{context}", case.context);
         }
+        if let Some(mvs) = &stretch {
+            context = format!("Moves: {}\n{context}", notation::format_line(&before, mvs));
+        }
         let msg = match (mode, mistake) {
+            _ if stretch.is_some() => {
+                let mvs = stretch.as_ref().expect("checked");
+                let last_ply = mvs.len() - (mvs.len() + 1) % 2;
+                let r = a
+                    .drift_report(&before, mvs, 1, last_ply)
+                    .map_err(|e| anyhow::anyhow!("case {}: {e}", case.id))?;
+                modes::drift_message(&context, &r, &case.text)
+            }
             (_, Some(mv)) => {
                 let b = modes::mistake_bundle(a, &before, mv).map_err(anyhow::Error::msg)?;
                 modes::mistake_message(&context, &b, &case.text)

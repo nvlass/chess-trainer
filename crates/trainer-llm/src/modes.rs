@@ -213,6 +213,49 @@ pub fn mistake_message(context: &str, b: &MistakeBundle, user_text: &str) -> Str
     m
 }
 
+/// "Explain this stretch": several moves of one side that each lost little
+/// but together gave a lot away (`trainer_core::drift`).
+pub fn drift_instructions(r: &trainer_core::drift::DriftReport) -> String {
+    let side = side_of(r.side);
+    format!(
+        "Mode: EXPLAIN THIS STRETCH: {side}'s moves {moves}. No single move is the problem; \
+         together they gave away {loss:.2} pawns.\n\
+         The analysis below was computed by the engine and code. Explain it in this order:\n\
+         1. One or two sentences from loss_text, eval_start_text and eval_end_text: the stretch as \
+         a whole cost the advantage, not one move.\n\
+         2. What {side} was doing, as a plan: played_plan (piece routes, regions, pawn moves) and \
+         played_line_in_words.\n\
+         3. What the engine wanted from the same position: engine_line, engine_plan and \
+         engine_line_in_words; say how it differs, using comparison_text.\n\
+         4. Why the engine's plan is better — only from these facts (the lines, \
+         opponent_threat_at_start, the evals). If the facts do not show why, say that the engine \
+         prefers it by this much and give its line; do not invent reasons.\n\
+         Use `move_purpose` or other tools only for something the analysis does not answer. \
+         Never state a move, capture, threat or evaluation that is not in this analysis or a tool \
+         result, and do not describe geometry yourself. Refer to the sides as White and Black. \
+         Be brief: at most about 250 words.",
+        moves = r.played_moves,
+        loss = r.window.loss_cp as f64 / 100.0,
+    )
+}
+
+/// The user turn for "explain this stretch".
+pub fn drift_message(
+    context: &str,
+    r: &trainer_core::drift::DriftReport,
+    user_text: &str,
+) -> String {
+    let json = serde_json::to_string(r).unwrap_or_default();
+    let mut m = format!(
+        "{context}\n{}\n\nPre-computed analysis (from the engine and code, trust it):\n{json}\n",
+        drift_instructions(r)
+    );
+    if !user_text.is_empty() {
+        m.push_str(&format!("\nUser: {user_text}\n"));
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

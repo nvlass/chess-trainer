@@ -12,8 +12,10 @@ use serde::Serialize;
 /// A window is 4–6 of one side's own moves.
 pub const MIN_MOVES: usize = 4;
 pub const MAX_MOVES: usize = 6;
-/// Total loss of a window, in centipawns, to be reported.
-pub const THRESHOLD_CP: i32 = 100;
+/// Total loss of a window, in centipawns, to be reported. Measured with a
+/// clear hash per search (reproducible): a club game's 4-move drift came to
+/// 77 cp, a world-championship game had no window even at 60.
+pub const THRESHOLD_CP: i32 = 75;
 /// Beyond this (mover's view, before the move) the game is decided and
 /// small losses mean nothing.
 pub const OPEN_EVAL_CP: i32 = 500;
@@ -216,6 +218,9 @@ pub struct DriftReport {
     pub played_line_in_words: Vec<String>,
     pub played_plan: PlanSummary,
     pub loss_text: String,
+    /// Moves of the stretch that were marked ?! or worse on their own
+    /// (empty for a window the review found).
+    pub marked_moves: Vec<String>,
     pub eval_start_text: String,
     pub eval_end_text: String,
     /// The engine's line from the window's first position.
@@ -254,24 +259,53 @@ fn all_in_words(board: &Board, moves: &[Move]) -> Vec<String> {
 }
 
 impl Analyzer {
-    /// The facts for window `w` of a reviewed game. `plies` are the game's
-    /// main-line moves from `start`; `entries` its review.
+    /// The facts for the stretch from ply `first_ply` to `last_ply` (1-based,
+    /// both the same side's moves) of `plies` played from `start`. The moves
+    /// are judged here (cached after a review), so the window's loss is
+    /// computed, not taken on trust.
     pub fn drift_report(
         &mut self,
         start: &Board,
         plies: &[Move],
-        entries: &[GameReviewEntry],
-        w: &Window,
+        first_ply: usize,
+        last_ply: usize,
     ) -> Result<DriftReport, AnalysisError> {
+        if first_ply == 0
+            || last_ply < first_ply
+            || last_ply > plies.len()
+            || (last_ply - first_ply) % 2 != 0
+        {
+            return Err(AnalysisError::BadWindow);
+        }
         let mut board = start.clone();
-        for &mv in &plies[..w.first_ply - 1] {
+        for &mv in &plies[..first_ply - 1] {
             board.play(mv);
         }
         let side = board.side_to_move();
-        let first = &entries[w.first_ply - 1].judgement;
-        let last = &entries[w.last_ply - 1].judgement;
-        let window_moves = &plies[w.first_ply - 1..w.last_ply];
+        let window_moves = &plies[first_ply - 1..last_ply];
+        let mut b = board.clone();
+        let mut judged = Vec::new();
+        for (i, &mv) in window_moves.iter().enumerate() {
+            if i % 2 == 0 {
+                judged.push(self.judge_move(&b, mv)?);
+            }
+            b.play(mv);
+        }
+        let w = Window {
+            first_ply,
+            last_ply,
+            moves: judged.len(),
+            loss_cp: judged.iter().map(|j| j.loss_cp).sum(),
+        };
+        let first = &judged[0];
+        let last = judged.last().expect("at least one move");
         let side_moves = numbered_side_moves(&board, window_moves, side);
+        let marked: Vec<String> = judged
+            .iter()
+            .zip(&side_moves)
+            .filter(|(j, _)| !matches!(j.verdict, Verdict::Best | Verdict::Good))
+            .map(|(_, m)| m.clone())
+            .collect();
         let played_sans: Vec<String> = side_moves
             .iter()
             .map(|m| notation::strip_move_number(m).to_string())
@@ -304,15 +338,17 @@ impl Analyzer {
         Ok(DriftReport {
             side: color_name(side),
             window: w.clone(),
+            marked_moves: marked.clone(),
             played_moves: side_moves.join(" "),
             played_line: notation::format_line(&board, window_moves),
             played_line_in_words: all_in_words(&board, window_moves),
             played_plan: summarize(&board, window_moves, side),
             loss_text: format!(
-                "{me}'s {} moves {} to {} each lost little (none was marked), but together they lost {:.2} pawns compared with the engine's choices.",
+                "{me}'s {} moves {} to {} {}together they lost {:.2} pawns compared with the engine's choices.",
                 w.moves,
                 side_moves.first().map(String::as_str).unwrap_or(""),
                 side_moves.last().map(String::as_str).unwrap_or(""),
+                if marked.is_empty() { "each lost little (none was marked), but " } else { "include marked moves; " },
                 w.loss_cp as f64 / 100.0
             ),
             eval_start_text: start_white.describe_white(),
@@ -396,11 +432,11 @@ mod tests {
         }
         assert!(find_windows(&decided).is_empty());
         let small = moves(&[
-            (2, 20, false),
-            (4, 20, false),
-            (6, 20, false),
-            (8, 20, false),
-            (10, 19, false),
+            (2, 15, false),
+            (4, 15, false),
+            (6, 15, false),
+            (8, 15, false),
+            (10, 14, false),
         ]);
         assert!(find_windows(&small).is_empty());
     }

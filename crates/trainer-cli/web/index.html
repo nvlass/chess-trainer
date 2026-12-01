@@ -82,6 +82,8 @@ main {
 #evalGraph .cur { stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
 #evalGraph .m2, #evalGraph .m6 { fill: var(--off); }
 #evalGraph .m4 { fill: var(--bad); }
+#evalGraph .drift { fill: var(--accent); opacity: .18; }
+#evalGraph .drift.on { opacity: .35; }
 #moves .cmt { color: var(--muted); font-size: 12px; font-style: italic; }
 #offline { display: none; margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: var(--off-soft); color: var(--off); font-size: 13px; }
 #offline button { margin-left: 8px; font-size: 12px; padding: 2px 8px; }
@@ -238,6 +240,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
         <button id="btnExploreW">What's good for White?</button>
         <button id="btnExploreB">What's good for Black?</button>
         <button id="btnExplain" hidden title="The engine works out what went wrong with this move (material, mate, an ignored threat…); the coach explains it">Explain</button>
+        <button id="btnStretch" hidden title="Several moves that each lost a little but together gave a lot away: the coach compares them with the engine's plan">Explain this stretch</button>
       </div>
       <div id="log"></div>
     </div>
@@ -423,6 +426,40 @@ function parseReview(comment) {
   return {review: null, rest: comment || null}
 }
 
+// A stretch ("slow drift") found by the review is data on its first move:
+// {moves, loss}; the sentence is made here and only written into the PGN.
+const STRETCH_KEY = "Slow drift: {moves} moves up to {last} lost {loss} pawns in total."
+const stretchPlies = st => 2 * st.moves - 1
+function stretchText(n) {
+  const st = n.stretch
+  if (!st) return ""
+  let last = n
+  for (let k = 1; k < stretchPlies(st) && last.children.length; k++) last = last.children[0]
+  return t(STRETCH_KEY, {moves: st.moves, last: plainMoveName(last), loss: st.loss.toFixed(2)})
+}
+const STRETCH_PATTERNS = [STRETCH_KEY, ...Object.values(TABLES).map(tb => tb[STRETCH_KEY]).filter(Boolean)].map(tpl => {
+  const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const parts = tpl.split(/(\{moves\}|\{last\}|\{loss\})/)
+  const order = []
+  const src = parts.map(x => {
+    if (x === "{moves}") { order.push("moves"); return "(\\d+)" }
+    if (x === "{loss}") { order.push("loss"); return "(\\d+(?:\\.\\d+)?)" }
+    if (x === "{last}") { order.push("last"); return "(.+?)" }
+    return esc(x)
+  }).join("")
+  return {re: new RegExp(src + "\\s*"), order}
+})
+function parseStretch(comment) {
+  for (const {re, order} of STRETCH_PATTERNS) {
+    const m = (comment || "").match(re)
+    if (m) {
+      const v = Object.fromEntries(order.map((k, i) => [k, m[i + 1]]))
+      return {stretch: {moves: +v.moves, loss: +v.loss}, rest: (comment.slice(0, m.index) + comment.slice(m.index + m[0].length)).trim() || null}
+    }
+  }
+  return {stretch: null, rest: comment || null}
+}
+
 // --- state -------------------------------------------------------------
 // The game is a move tree. Each node: {san, uci, fen_after, comment,
 // pre_comment, nags, notes (coach answers asked here), eval_white (engine
@@ -432,10 +469,17 @@ const S = {
   games: [], game: {title: "", start_fen: START, headers: [], result: null, initial_comment: null},
   root: null, cur: null, legal: null, busy: false, seq: 0,
 }
+// "[%eval 0.31]" / "[%eval #-3]" (White's view) as the page's eval shape,
+// so a saved review's graph comes back.
+function parseEval(c) {
+  const m = (c || "").match(/\[%eval\s+(#?)(-?\d+(?:\.\d+)?)\]/)
+  return m ? (m[1] ? {mate_in: +m[2]} : {pawns: +m[2]}) : null
+}
 function mkNode(parent, m) {
-  const {review, rest} = parseReview(m.comment)
-  return {san: m.san, uci: m.uci, fen_after: m.fen_after, comment: rest, review,
-          pre_comment: m.pre_comment || null, nags: m.nags || [], notes: [], eval_white: null,
+  const {stretch, rest: r1} = parseStretch(m.comment)
+  const {review, rest} = parseReview(r1)
+  return {san: m.san, uci: m.uci, fen_after: m.fen_after, comment: rest, review, stretch,
+          pre_comment: m.pre_comment || null, nags: m.nags || [], notes: [], eval_white: parseEval(m.comment),
           children: [], parent}
 }
 // A line from the server: [ply, …], each ply with `variations` (alternatives to it).
@@ -602,7 +646,7 @@ function renderMoves() {
     if (n.notes.length) m.title = t(n.notes.length > 1 ? "{n} coach answers here; saved with the PGN" : "1 coach answer here; saved with the PGN", {n: n.notes.length})
     m.onclick = () => { S.cur = n; refresh() }
     into.append(m, " ")
-    const c = [reviewText(n.review), commentText(n.comment)].filter(Boolean).join(" ")
+    const c = [reviewText(n.review), stretchText(n), commentText(n.comment)].filter(Boolean).join(" ")
     if (c) { const s = document.createElement("span"); s.className = "cmt"; s.title = c; s.textContent = c.length > 140 ? c.slice(0, 140) + "…" : c; into.append(s, " ") }
     return !!c
   }
@@ -623,7 +667,7 @@ function renderMoves() {
     }
   }
   addLine(box, S.root, true)
-  renderGraph(); updateExplain()
+  renderGraph(); updateExplain(); updateStretch()
   if (!box.childNodes.length) { const h = document.createElement("span"); h.className = "hint"; h.textContent = t("No moves yet."); box.append(h) }
   box.querySelector(".cur")?.scrollIntoView({block: "nearest"})
 }
@@ -649,8 +693,14 @@ function renderGraph() {
   const ci = main.indexOf(S.cur)
   let marks = ""
   for (const [i, v] of pts) for (const g of main[i].nags) if (g === 2 || g === 4) marks += `<circle class="m${g}" cx="${X(i)}" cy="${Y(v)}" r="3.5"/>`
+  // Stretches: a band over the side's moves, brighter when the current move is in it.
+  let bands = ""
+  for (const st of stretches(main)) {
+    const x0 = X(st.from) - 500 / main.length, x1 = X(st.to) + 500 / main.length
+    bands += `<rect class="drift${ci >= st.from && ci <= st.to ? " on" : ""}" x="${x0.toFixed(1)}" y="0" width="${(x1 - x0).toFixed(1)}" height="60"/>`
+  }
   // White's advantage fills upwards from the middle: like Lichess, light = White.
-  svg.innerHTML = `<polygon class="adv" points="${area}"/><line class="mid" x1="0" y1="30" x2="1000" y2="30"/>` +
+  svg.innerHTML = `${bands}<polygon class="adv" points="${area}"/><line class="mid" x1="0" y1="30" x2="1000" y2="30"/>` +
     (ci >= 0 ? `<line class="cur" x1="${X(ci)}" y1="0" x2="${X(ci)}" y2="60"/>` : "") +
     `<polyline class="ln" points="${line}"/>${marks}`
 }
@@ -672,6 +722,23 @@ function updateExplain() {
   if (g) b.textContent = t("Explain {move}", {move: moveName(S.cur)})
 }
 $("btnExplain").onclick = () => coach("mistake")
+// Main-line stretches as index ranges into `main` (first and last move of the side).
+function stretches(main) {
+  const out = []
+  main.forEach((n, i) => { if (n.stretch) out.push({from: i, to: Math.min(main.length - 1, i + stretchPlies(n.stretch) - 1), node: n}) })
+  return out
+}
+const plainMoveName = n => { const {n: no, white} = moveNo(n.parent.fen_after); return `${no}${white ? "." : "…"} ${n.san}` }
+function currentStretch() {
+  const main = mainLine(), i = main.indexOf(S.cur)
+  return i < 0 ? null : stretches(main).find(st => i >= st.from && i <= st.to) || null
+}
+function updateStretch() {
+  const st = currentStretch(), b = $("btnStretch")
+  b.hidden = !st
+  if (st) { const main = mainLine(); b.textContent = t("Explain {from} – {to}", {from: plainMoveName(main[st.from]), to: plainMoveName(main[st.to])}) }
+}
+$("btnStretch").onclick = () => coach("drift")
 
 // --- review ------------------------------------------------------------------
 // Follow `line` (plies shaped like /api/pgn) from `parent`, adding what is
@@ -707,6 +774,7 @@ async function reviewGame() {
   if (!main.length) { alertMsg(t("Review: no moves to review yet.")); return }
   const ctl = new AbortController(), root = S.root
   S.review = ctl; S.reviewDone = false
+  for (const n of main) n.stretch = null
   $("btnReview").textContent = t("Cancel review")
   $("reviewStatus").textContent = t("Reviewing {n}/{total}…", {n: 0, total: main.length})
   let changed = false, finished = false
@@ -720,7 +788,8 @@ async function reviewGame() {
         applyReview(main[d.ply - 1], d); changed = true
         $("reviewStatus").textContent = t("Reviewing {n}/{total}…", {n: d.ply, total: d.total})
         renderMoves(); markDirty()
-      } else if (ev === "done") { finished = S.reviewDone = true; $("reviewStatus").textContent = reviewSummary(main) }
+      } else if (ev === "window") { main[d.first_ply - 1].stretch = {moves: d.moves, loss: d.loss_pawns}; renderMoves(); markDirty() }
+      else if (ev === "done") { finished = S.reviewDone = true; $("reviewStatus").textContent = reviewSummary(main) }
       else if (ev === "error") alertMsg(`${t("Review")}: ${t(d.message)}`)
     })
   } catch (e) { if (e.name !== "AbortError") alertMsg(`${t("Review")}: ${t(e.message)}`) }
@@ -801,7 +870,7 @@ $("fenDlg").addEventListener("close", async () => {
 // The tree as the export endpoint wants it: a main line whose moves carry
 // their alternatives, each alternative continuing with its own main line.
 function nodeOut(n) {
-  const comment = [reviewText(n.review), n.comment].filter(Boolean).join(" ") || null
+  const comment = [reviewText(n.review), stretchText(n), n.comment].filter(Boolean).join(" ") || null
   return {uci: n.uci, comment, pre_comment: n.pre_comment, nags: n.nags,
           eval_white: n.eval_white, notes: n.notes, variations: []}
 }
@@ -1051,7 +1120,7 @@ function alertMsg(text) {
 }
 function setBusy(b) {
   S.busy = b
-  for (const id of ["btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnExplain", "btnForget", "modelSel"]) $(id).disabled = b
+  for (const id of ["btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnExplain", "btnStretch", "btnForget", "modelSel"]) $(id).disabled = b
 }
 
 async function coach(mode, side) {
@@ -1059,7 +1128,8 @@ async function coach(mode, side) {
   if ((mode === "ask" || mode === "plan") && !text) { $("question").focus(); return }
   const label = {ask: t("Ask"), plan: t("Check my plan"),
                  explore: t(side === "white" ? "What's good for White?" : "What's good for Black?"),
-                 mistake: mode === "mistake" ? t("Explain {move}", {move: moveName(S.cur)}) : ""}[mode]
+                 mistake: mode === "mistake" ? t("Explain {move}", {move: moveName(S.cur)}) : "",
+                 drift: mode === "drift" ? $("btnStretch").textContent : ""}[mode]
   const u = document.createElement("div"); u.className = "msg user"
   const ml = document.createElement("div"); ml.className = "mode"; ml.textContent = `${label} · ${moveLabel()}`
   u.append(ml); if (text) u.append(document.createTextNode(text))
@@ -1072,8 +1142,16 @@ async function coach(mode, side) {
   $("question").value = ""
   setBusy(true)
   let answer = "", lastChip = null
-  const body = {start_fen: S.game.start_fen, ...pathUci(), title: S.game.title, mode, side, text}
-  const at = S.cur
+  let body = {start_fen: S.game.start_fen, ...pathUci(), title: S.game.title, mode, side, text}
+  let at = S.cur
+  if (mode === "drift") {
+    // The stretch's game moves up to its last move; the answer goes on its first move.
+    const st = currentStretch(), main = mainLine()
+    if (!st) return
+    const moves = main.slice(0, st.to + 1).map(n => n.uci)
+    body = {...body, moves, game_moves: moves.length, stretch: [st.from + 1, st.to + 1]}
+    at = st.node
+  }
   try {
     const r = await fetch("/api/coach", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})
     if (!r.ok) { const v = await r.json().catch(() => ({})); throw new Error(v.error || `HTTP ${r.status}`) }
@@ -1093,7 +1171,7 @@ async function coach(mode, side) {
         showSpent(data.spent_usd, data.spent_incomplete)
         if (!data.empty && answer.trim()) {
           at.notes.push({model: data.model, mode: mode === "explore" ? `explore ${side}` : mode,
-                         question: mode === "mistake" ? [label, text].filter(Boolean).join(": ") : text, answer})
+                         question: mode === "mistake" || mode === "drift" ? [label, text].filter(Boolean).join(": ") : text, answer})
           renderMoves(); markDirty()
         }
         if (data.empty) {
@@ -1396,7 +1474,7 @@ function setLang(code) {
   renderSfHint()
   if (S.spentArgs) showSpent(...S.spentArgs)
   libStatus()
-  if (S.cur) { updateExplain(); refresh(false) }
+  if (S.cur) { updateExplain(); updateStretch(); refresh(false) }
   loadModels().catch(e => { $("modelNote").textContent = t(e.message) })
 }
 $("langSel").onchange = async e => {

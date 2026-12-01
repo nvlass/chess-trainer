@@ -34,6 +34,12 @@ moves, call these tools, and narrate the results.
    material, misses a material win, ignores a threat, positional) with the
    lines that show it; the model explains those facts.
 
+4. **Explain this stretch** — the review also finds *slow drift*: 4–6
+   moves of one side that each lost little (none is marked) but together
+   gave away at least ¾ of a pawn. Code compares those moves, as a plan
+   (piece routes, pawn moves), with the engine's line from the same
+   position; the model explains the difference.
+
 Each mode sends a pre-computed analysis bundle with the question, so the model
 needs only a few tool calls (often none) — which matters for local models.
 
@@ -160,8 +166,10 @@ after every move, writes "Mistake. Nf6 was best." and adds the engine's
 better line as a variation you can step into or ask the coach about. An
 evaluation graph above the moves shows how the game went (click it to jump);
 the review runs in the background, can be cancelled, and running it again
-replaces its own marks instead of adding more. Everything is saved with the
-game.
+replaces its own marks instead of adding more. Stretches of slow drift are
+shaded on the graph and noted on their first move ("Slow drift: 4 moves up
+to 9… Nb6 lost 0.77 pawns in total."); inside one, **Explain 6… Nbd7 – 9…
+Nb6** asks the coach about it. Everything is saved with the game.
 
 **Explain** appears in the coach panel on a move marked `?!` `?` or `??`.
 The engine and code first work out what kind of mistake it was — allows or
@@ -284,7 +292,7 @@ Next (0.2.0):
 
 - [x] Languages: Greek for the interface and the coach's answers (one
       setting; moves stay in standard notation)
-- [ ] Plan drift: flag stretches of several moves whose combined loss is
+- [x] Plan drift: flag stretches of several moves whose combined loss is
       large although no single move is marked, compare the moves played with
       the engine's plan, and explain the difference ("you were pursuing X,
       the engine wanted Y, because Z")

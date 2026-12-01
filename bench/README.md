@@ -194,3 +194,26 @@ minimax-m3 (all three: "a3 makes Nb4 lose a piece; Bxa2 is gone"). Full run on d
 ([results/2026-12-01-fireworks-move-purpose.jsonl](results/2026-12-01-fireworks-move-purpose.jsonl));
 the one miss, `greek-gift-plan` (no "Bxg5"), failed the same way in two
 earlier deepseek runs.
+
+### Explaining a stretch (rolling window)
+
+Mode `drift` with `moves`: the coach explains a stretch of one side's moves
+from the `drift.rs` report (the side's plan as piece routes and pawn moves,
+the engine's line and plan from the same position, which played moves it
+shares, the opponent's threat at the start). Two cases from a club game
+(Black 6...Nbd7–9...Nb6, found by the review; White 18.Rfb1–21.Nc3, given
+explicitly). The engine's first move there depends on depth, so the cases
+check the stretch's own plan; the grounding check catches invented moves.
+deepseek-v4p1-flash, glm-5p3-flash and minimax-m3: 6/6, about $0.001 per
+answer, no tool calls
+([results/2026-12-01-fireworks-drift.jsonl](results/2026-12-01-fireworks-drift.jsonl)).
+The cases forbid nothing: "blunder" and then "was a blunder" both failed
+correct answers ("the accumulation, not one blunder"; "No single move was a
+blunder").
+
+The engine's hash is now cleared before every search (reproducible
+results, see CLAUDE.md). Full run on deepseek-v4p1-flash after that change:
+28/30 ([results/2026-12-01-fireworks-clear-hash.jsonl](results/2026-12-01-fireworks-clear-hash.jsonl));
+the misses were the drift `forbid` above and "his" in
+`mistake-opera-positional`, which deepseek also wrote in an earlier run.
+

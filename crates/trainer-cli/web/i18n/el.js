@@ -61,6 +61,11 @@ export default {
   "Downloading…": "Λήψη…",
   "Downloading… {done} of {total} MB": "Λήψη… {done} από {total} MB",
   "Failed: {why}": "Απέτυχε: {why}",
+  "Slow drift: {moves} moves up to {last} lost {loss} pawns in total.": "Σταδιακή απώλεια: {moves} κινήσεις έως το {last} έχασαν συνολικά {loss} πιόνια.",
+  "Explain {from} – {to}": "Εξήγηση {from} – {to}",
+  "Explain this stretch": "Εξήγηση αυτού του διαστήματος",
+  "Several moves that each lost a little but together gave a lot away: the coach compares them with the engine's plan": "Κινήσεις που η καθεμία έχασε λίγο αλλά μαζί έδωσαν πολλά: ο προπονητής τις συγκρίνει με το σχέδιο της μηχανής",
+  "comparing the stretch with the engine…": "σύγκριση του διαστήματος με τη μηχανή…",
   "The last download failed: {why}": "Η τελευταία λήψη απέτυχε: {why}",
   "no chess engine yet: download Stockfish from the engine panel": "δεν υπάρχει ακόμα σκακιστική μηχανή: κατεβάστε το Stockfish από το πλαίσιο της μηχανής",
 

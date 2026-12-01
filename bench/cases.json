@@ -363,5 +363,34 @@
       "not a2"
     ],
     "note": "User report: the answer said a3 'does not prevent Nb4' because Nb4 is still legal, and analysed only the position after a3 (where a2 is empty). Stockfish d22 before 17.a3: with a free move Black plays 17...Qd7 (-2.95) or 17...Nb4 18.Bd2 Nxa2+ (-2.31); 17.h4 Nb4 18.Bd2 Nxa2+ and 17.Bd3 Nb4 18.a3 Na2+ show the idea; after 17.a3, 17...Nb4 18.axb4 (+3.8). move_purpose gives these facts."
+  },
+  {
+    "id": "drift-club-black-6-9",
+    "fen": "rnbq1rk1/ppp1ppbp/3p1np1/8/2PP4/5NP1/PP2PPBP/RNBQ1RK1 b - - 4 6",
+    "moves": "Nbd7 Nc3 Re8 Bg5 c5 d5 Nb6",
+    "context": "Club game (King's Indian), Black's moves 6...Nbd7 to 9...Nb6",
+    "mode": "drift",
+    "text": "",
+    "expect": [
+      "b8",
+      "d7",
+      "b6"
+    ],
+    "forbid": [],
+    "note": "Rolling window found by review --explain: four unmarked Black moves losing 0.77 pawns together (+0.39 to +0.97, d18, clear hash); the plan is the knight b8-d7-b6, Re8 and c5. The engine's first move depends on depth (d18: 6...c5 7.d5 b5; d22: 6...Bf5 +0.32 vs 6...c5 +0.41), so the case checks the plan; invented moves are caught by the grounding check."
+  },
+  {
+    "id": "drift-club-white-18-21",
+    "fen": "r2qr1k1/3b1pb1/pn1p1npp/2pPp3/2P1P3/2NQ2P1/1PNB1PBP/R4RK1 w - - 0 18",
+    "moves": "Rfb1 Qc7 Nd1 Reb8 Ba5 Qc8 Nc3",
+    "context": "Club game (King's Indian), White's moves 18.Rfb1 to 21.Nc3",
+    "mode": "drift",
+    "text": "",
+    "expect": [
+      "d1",
+      "c3"
+    ],
+    "forbid": [],
+    "note": "A stretch given explicitly (not found by the review at 75 cp: 0.61 pawns with a clear hash): four unmarked White moves, the knight going c3-d1-c3. The engine's first move is not stable (d22: 18.Ra2 +1.59, Ra3 +1.54, b3 +1.50), so the case checks the plan."
   }
 ]

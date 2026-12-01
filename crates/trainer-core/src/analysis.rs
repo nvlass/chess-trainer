@@ -20,6 +20,8 @@ pub enum AnalysisError {
     GameOver,
     #[error("the plan has no moves")]
     EmptyPlan,
+    #[error("a stretch must start and end with the same side's moves inside the game")]
+    BadWindow,
 }
 
 /// How costly a move was, in the usual vocabulary.
@@ -187,6 +189,11 @@ impl Analyzer {
         if let Some(a) = self.cache.get(&key) {
             return Ok(a.clone());
         }
+        // A clear hash makes a result depend only on (position, limit,
+        // MultiPV): otherwise what the engine searched before (the engine
+        // panel, earlier questions) changes it, and the review's marks and
+        // stretches differ between runs.
+        self.engine.new_game()?;
         let a = self.engine.analyse(board, self.limit, multipv)?;
         self.cache.insert(key, a.clone());
         Ok(a)

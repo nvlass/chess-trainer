@@ -78,13 +78,18 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     and an `*_in_words` twin.
   - `drift.rs` rolling window: `find_windows` (pure) over one side's
     review losses (`side_losses`): 4–6 of the side's moves, total loss
-    >= 100 cp, no marked move inside, game still open (|eval| <= 5);
+    >= 75 cp, no marked move inside, game still open (|eval| <= 5);
     costliest window first, edges with <= 5 cp trimmed, non-overlapping.
     `summarize` = a move sequence as piece routes, regions, pawn moves;
     `Analyzer::drift_report` adds the engine line from the window's start
     (cut to as many of the side's moves), matches via `plan.rs`
     `find_in_line`, and the opponent's null-move threat. `review --explain`
-    prints it.
+    prints it; `/api/review` sends `window` events after the moves; coach
+    `mode: "drift"` + `stretch: [first_ply, last_ply]` (`modes::drift_message`;
+    `drift_report` re-judges the moves, cached); the page stores
+    `stretch: {moves, loss}` on the first move, shades it on the graph, shows
+    "Explain 6… Nbd7 – 9… Nb6" inside it, and writes/reads "Slow drift: …"
+    in PGN comments like the review marks. Bench: mode `drift` with `moves`.
   - `purpose.rs` `move_purpose`: "what does this move prevent" in the chess
     sense. The opponent's ideas with a free move (null move before it,
     MultiPV 5, those worth >= 50 cp more than their best after it), and
@@ -179,6 +184,12 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
   `explore [white|black] [text]`, `forget`.
 
 ## Known subtleties
+
+- `Analyzer::analyse` sends `ucinewgame` (clears the hash) before every
+  search, so a result depends only on (position, limit, MultiPV). Without
+  it, what the engine searched before (engine panel, earlier questions)
+  changed the review: a stretch was 1.12 pawns in one run and 0.81 in
+  another. Costs ~13% on a review; Stockfish runs one thread by default.
 
 - Shallow parent searches can prune sacrifices (Opera game, 15...Nxd7 allows
   16.Qb8+!). `judge_move` evaluates the child position and re-searches the
@@ -382,7 +393,7 @@ stream only the final explanation.
 2. Done (first version, `drift.rs`): Rolling window (3) in `trainer-core`: pure window detection over the
    review's per-move evals (test with a concrete game), then the plan
    comparison via `plan.rs`; `review --explain` prints flagged windows.
-3. Window coach mode + page: bracket on the eval graph, "Explain this
+3. Done: Window coach mode + page: bracket on the eval graph, "Explain this
    stretch" button, answer saved as a note on the window's first move;
    bench cases.
 4. "Explain all" (4): cost estimate from preset prices and the bench's

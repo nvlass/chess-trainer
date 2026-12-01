@@ -23,7 +23,7 @@ use tokio_stream::StreamExt;
 use trainer_core::analysis::{Analyzer, Verdict};
 use trainer_core::engine::color_name;
 use trainer_core::engine::{Engine, Limit};
-use trainer_core::{board_view, notation, pgn, Board};
+use trainer_core::{board_view, drift, notation, pgn, Board};
 use trainer_llm::lang::Lang;
 use trainer_llm::modes::{self, Mode};
 use trainer_llm::{Event, Session};
@@ -1030,6 +1030,9 @@ struct CoachReq {
     side: Option<String>,
     #[serde(default)]
     text: String,
+    /// For `drift`: the stretch's first and last ply (1-based, in `moves`).
+    #[serde(default)]
+    stretch: Option<[usize; 2]>,
 }
 
 fn context(r: &CoachReq, start: &Board, moves: &[cozy_chess::Move], board: &Board) -> String {
@@ -1143,6 +1146,7 @@ async fn review(State(app): State<Shared>, Json(r): Json<ReviewReq>) -> Response
     tokio::task::spawn_blocking(move || {
         let total = moves.len();
         let mut board = start;
+        let mut entries = Vec::new();
         for (i, &mv) in moves.iter().enumerate() {
             if tx.is_closed() {
                 return;
@@ -1153,6 +1157,11 @@ async fn review(State(app): State<Shared>, Json(r): Json<ReviewReq>) -> Response
                     let mut e = review_entry(&board, i + 1, &j);
                     e["total"] = json!(total);
                     send(&tx, "move", e);
+                    entries.push(trainer_core::analysis::GameReviewEntry {
+                        ply: i + 1,
+                        move_number: String::new(),
+                        judgement: j,
+                    });
                 }
                 Err(trainer_core::analysis::AnalysisError::GameOver) => {}
                 Err(e) => {
@@ -1161,6 +1170,17 @@ async fn review(State(app): State<Shared>, Json(r): Json<ReviewReq>) -> Response
                 }
             }
             board.play(mv);
+        }
+        // Stretches where one side's small losses add up (drift.rs).
+        for side in [cozy_chess::Color::White, cozy_chess::Color::Black] {
+            for w in drift::find_windows(&drift::side_losses(&entries, side)) {
+                send(
+                    &tx,
+                    "window",
+                    json!({"first_ply": w.first_ply, "last_ply": w.last_ply, "moves": w.moves,
+                           "loss_pawns": w.loss_cp as f64 / 100.0, "side": color_name(side)}),
+                );
+            }
         }
         send(&tx, "done", json!({"total": total}));
     });
@@ -1202,11 +1222,21 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
         (before, mv)
     });
     let explain = r.mode == "mistake";
+    let stretch = if r.mode == "drift" {
+        match r.stretch {
+            Some([a, b]) if a >= 1 && b >= a && b <= moves.len() && (b - a) % 2 == 0 => {
+                Some((start.clone(), moves.clone(), a, b))
+            }
+            _ => return bad("drift needs `stretch`: the first and last ply of one side's moves"),
+        }
+    } else {
+        None
+    };
     if explain && last.is_none() {
         return bad("explain needs a move: step to the move first");
     }
     let mode = match r.mode.as_str() {
-        "ask" | "mistake" => None,
+        "ask" | "mistake" | "drift" => None,
         "plan" => Some(Mode::CheckPlan),
         "explore" => Some(Mode::Explore(match r.side.as_deref() {
             Some("white") => cozy_chess::Color::White,
@@ -1215,13 +1245,15 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
         })),
         m => return bad(format!("unknown mode '{m}'")),
     };
-    if mode.is_none() && !explain && r.text.trim().is_empty() {
+    if mode.is_none() && !explain && stretch.is_none() && r.text.trim().is_empty() {
         return bad("ask needs a question");
     }
     let ctx = context(&r, &start, &moves, &board);
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::task::spawn_blocking(move || {
-        if let Err(e) = run_coach(&app, &tx, &board, last, &ctx, mode, explain, &r.text) {
+        if let Err(e) = run_coach(
+            &app, &tx, &board, last, &ctx, mode, explain, stretch, &r.text,
+        ) {
             send(&tx, "error", json!({ "message": e }));
         }
     });
@@ -1230,6 +1262,9 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
         .keep_alive(KeepAlive::default())
         .into_response()
 }
+
+/// Start position, the path's moves, first and last ply of the stretch.
+type Stretch = (Board, Vec<cozy_chess::Move>, usize, usize);
 
 #[allow(clippy::too_many_arguments)]
 fn run_coach(
@@ -1240,6 +1275,7 @@ fn run_coach(
     ctx: &str,
     mode: Option<Mode>,
     explain: bool,
+    stretch: Option<Stretch>,
     text: &str,
 ) -> Result<(), String> {
     // "Explain this move" is about the last move of the path.
@@ -1266,6 +1302,18 @@ fn run_coach(
     }
     let engine = || app.engine();
     let msg = match (mode, &mistake) {
+        _ if stretch.is_some() => {
+            let (start, moves, a, b) = stretch.as_ref().expect("checked");
+            send(
+                tx,
+                "status",
+                json!({"message": "comparing the stretch with the engine…"}),
+            );
+            let r = engine()
+                .drift_report(start, moves, *a, *b)
+                .map_err(|e| e.to_string())?;
+            modes::drift_message(ctx, &r, text)
+        }
         (_, Some((before, mv))) => {
             send(tx, "status", json!({"message": "classifying the move…"}));
             let b = modes::mistake_bundle(&mut engine(), before, *mv)?;
@@ -1284,6 +1332,8 @@ fn run_coach(
         "serve",
         &if mistake.is_some() {
             "mistake".to_string()
+        } else if stretch.is_some() {
+            "drift".to_string()
         } else {
             crate::coach_log::mode_label(mode)
         },

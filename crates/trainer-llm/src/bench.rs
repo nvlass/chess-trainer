@@ -20,6 +20,10 @@ pub struct Case {
     /// `ask`, `plan`, `explore`, `explore white`, `explore black`, or
     /// `mistake <SAN>`: explain that move, played from `fen`.
     pub mode: String,
+    /// For `drift`: the stretch's moves (SAN, both sides) from `fen`; the
+    /// coach explains them as one stretch of the side to move in `fen`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moves: Option<String>,
     /// For `ask`: a move (SAN) played from `fen` first; the question is then
     /// about the position after it, and "the move just played" is this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,6 +232,7 @@ mod tests {
             note: String::new(),
             lang: None,
             last_move: None,
+            moves: None,
         };
         let c = check(
             &case,
@@ -267,6 +272,7 @@ mod tests {
             note: String::new(),
             lang: None,
             last_move: None,
+            moves: None,
         };
         let grounding = r#"{"continuation":"4. Qxf7#"}"#;
         let answer = "After Nf6 he plays Qxf7# — mate. Better is g6, then Bb5 and Qd4. \
