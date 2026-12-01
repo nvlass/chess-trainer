@@ -691,6 +691,13 @@ fn without_eval(c: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The first `[%eval …]` in a comment, as written.
+fn eval_in(c: &str) -> Option<String> {
+    let i = c.find("[%eval")?;
+    let j = c[i..].find(']')?;
+    Some(c[i..=i + j].to_string())
+}
+
 /// `[%eval 0.31]` / `[%eval #-3]`, White's point of view.
 fn eval_command(e: &Value) -> Option<String> {
     if let Some(m) = e.get("mate_in").and_then(Value::as_i64) {
@@ -736,11 +743,14 @@ fn build_line(mut board: Board, nodes: &[NodeReq]) -> Result<Vec<pgn::Ply>, Stri
             .map_err(|e| format!("move {} in {}: {e}", n.uci, board))?;
         let mut p = pgn::Ply::new(&board, mv);
         let mut parts: Vec<String> = Vec::new();
-        let eval = n.eval_white.as_ref().and_then(eval_command);
-        let comment = n.comment.as_deref().map(|c| match eval {
-            Some(_) => without_eval(c),
-            None => c.trim().to_string(),
-        });
+        // The eval goes first: a fresh one from the engine panel, else one
+        // the comment already had (loaded games keep it in the text).
+        let eval = n
+            .eval_white
+            .as_ref()
+            .and_then(eval_command)
+            .or_else(|| n.comment.as_deref().and_then(eval_in));
+        let comment = n.comment.as_deref().map(without_eval);
         parts.extend(eval);
         parts.extend(comment.filter(|c| !c.is_empty()));
         parts.extend(n.notes.iter().map(note_text));
@@ -1446,6 +1456,16 @@ mod export_tests {
         .unwrap();
         let p = build_line(Board::default(), &nodes).unwrap();
         assert_eq!(p[0].comment.as_deref(), Some("[%eval 0.35] Old."));
+        // A loaded eval stays, and comes first even after a review sentence.
+        let nodes: Vec<NodeReq> = serde_json::from_value(json!([
+            {"uci": "e2e4", "comment": "Inaccuracy. d4 was best. [%eval -0.05]"}
+        ]))
+        .unwrap();
+        let p = build_line(Board::default(), &nodes).unwrap();
+        assert_eq!(
+            p[0].comment.as_deref(),
+            Some("[%eval -0.05] Inaccuracy. d4 was best.")
+        );
     }
 
     #[test]
