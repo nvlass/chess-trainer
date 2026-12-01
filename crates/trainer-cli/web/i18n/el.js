@@ -61,6 +61,7 @@ export default {
   "Downloading…": "Λήψη…",
   "Downloading… {done} of {total} MB": "Λήψη… {done} από {total} MB",
   "Failed: {why}": "Απέτυχε: {why}",
+  "The last download failed: {why}": "Η τελευταία λήψη απέτυχε: {why}",
   "no chess engine yet: download Stockfish from the engine panel": "δεν υπάρχει ακόμα σκακιστική μηχανή: κατεβάστε το Stockfish από το πλαίσιο της μηχανής",
 
   // moves and review

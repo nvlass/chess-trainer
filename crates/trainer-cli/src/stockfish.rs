@@ -105,6 +105,26 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
+/// No limit on the whole download: 81 MB on a slow line takes longer than
+/// any fixed limit (a 10-minute one failed below ~1 Mbit/s).
+fn download_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .build()
+        .into()
+}
+
+fn last_error_file() -> Option<PathBuf> {
+    Some(data_dir()?.join("stockfish").join("last-error.txt"))
+}
+
+/// Why the last download failed, kept so the page can say it after a restart.
+pub fn last_error() -> Option<String> {
+    let text = std::fs::read_to_string(last_error_file()?).ok()?;
+    Some(text.trim().to_string()).filter(|t| !t.is_empty())
+}
+
 pub fn latest_release() -> Result<Release> {
     let mut resp = agent(Duration::from_secs(15))
         .get(LATEST)
@@ -139,6 +159,23 @@ pub fn offer() -> Result<(Release, Offer)> {
 /// Download, verify, unpack and test the engine; returns its path. Calls
 /// `progress(done, total)` while downloading.
 pub fn install(progress: &dyn Fn(u64, u64)) -> Result<PathBuf> {
+    let result = install_inner(progress);
+    if let Some(f) = last_error_file() {
+        match &result {
+            Ok(_) => {
+                let _ = std::fs::remove_file(f);
+            }
+            Err(e) => {
+                eprintln!("Stockfish download failed: {e:#}");
+                let _ = std::fs::create_dir_all(f.parent().expect("has a parent"));
+                let _ = std::fs::write(f, format!("{e:#}\n"));
+            }
+        }
+    }
+    result
+}
+
+fn install_inner(progress: &dyn Fn(u64, u64)) -> Result<PathBuf> {
     let (rel, offer) = offer()?;
     let asset = rel
         .assets
@@ -205,7 +242,7 @@ pub fn install(progress: &dyn Fn(u64, u64)) -> Result<PathBuf> {
 /// Streams to `<path>.part`, hashing as it goes; returns the hex SHA-256.
 fn download(url: &str, path: &Path, size: u64, progress: &dyn Fn(u64, u64)) -> Result<String> {
     let part = path.with_extension("part");
-    let resp = agent(Duration::from_secs(600))
+    let resp = download_agent()
         .get(url)
         .call()
         .with_context(|| format!("downloading {url}"))?;
@@ -235,9 +272,23 @@ fn download(url: &str, path: &Path, size: u64, progress: &dyn Fn(u64, u64)) -> R
         .collect())
 }
 
+/// Windows' own bsdtar: a GNU tar from Git's Unix tools may come first on
+/// the PATH, and it neither reads .zip nor takes `C:\…` as a local path.
+fn tar_program() -> PathBuf {
+    if cfg!(windows) {
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            let p = PathBuf::from(root).join("System32").join("tar.exe");
+            if p.is_file() {
+                return p;
+            }
+        }
+    }
+    PathBuf::from("tar")
+}
+
 /// `tar` unpacks both .tar.gz and (on Windows 10+, bsdtar) .zip.
 fn unpack_archive(archive: &Path, into: &Path) -> Result<()> {
-    let st = std::process::Command::new("tar")
+    let st = std::process::Command::new(tar_program())
         .arg("-xf")
         .arg(archive)
         .arg("-C")

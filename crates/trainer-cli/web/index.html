@@ -1353,6 +1353,8 @@ async function offerStockfish() {
     a.textContent = o.file; $("sfOffer").append(a, t(", {mb} MB, from the official GitHub releases; checked against its published SHA-256.", {mb: Math.round(o.size / 1e6)}))
     $("sfInstall").textContent = t("Download {version} ({mb} MB)", {version: o.version, mb: Math.round(o.size / 1e6)})
     $("sfInstall").disabled = false
+    // A failed attempt from before a restart: say why, so it can be reported.
+    if (o.last_error && !$("sfStatus").textContent) $("sfStatus").textContent = t("The last download failed: {why}", {why: o.last_error})
   } catch (e) { $("sfOffer").textContent = t("Could not reach GitHub: {why}", {why: e.message}) }
 }
 $("sfInstall").onclick = async () => {

@@ -530,7 +530,9 @@ async fn update_models(Json(_): Json<Value>) -> Response {
 async fn engine_offer() -> Response {
     blocking_json(|| {
         let (_, offer) = crate::stockfish::offer().map_err(|e| format!("{e:#}"))?;
-        serde_json::to_value(offer).map_err(|e| e.to_string())
+        let mut v = serde_json::to_value(offer).map_err(|e| e.to_string())?;
+        v["last_error"] = json!(crate::stockfish::last_error());
+        Ok(v)
     })
     .await
 }
