@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use trainer_core::notation;
 
+use crate::lang::{written_in, Lang};
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Case {
     pub id: String,
@@ -30,6 +32,9 @@ pub struct Case {
     /// Why the case exists; not shown to the model.
     #[serde(default)]
     pub note: String,
+    /// Answer language; the answer must then be mostly in it. Default English.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<Lang>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -39,6 +44,9 @@ pub struct Checks {
     pub ungrounded_moves: Vec<String>,
     pub pronouns: Vec<String>,
     pub truncated: bool,
+    /// The case asked for another language and the answer is not in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wrong_language: bool,
 }
 
 impl Checks {
@@ -48,6 +56,7 @@ impl Checks {
             && self.ungrounded_moves.is_empty()
             && self.pronouns.is_empty()
             && !self.truncated
+            && !self.wrong_language
     }
 }
 
@@ -78,6 +87,7 @@ pub fn check(case: &Case, board: &Board, answer: &str, grounding: &str, truncate
         ungrounded_moves: ungrounded.into_iter().collect(),
         pronouns: pronouns(answer),
         truncated,
+        wrong_language: !written_in(answer, case.lang.unwrap_or_default()),
     }
 }
 
@@ -212,6 +222,7 @@ mod tests {
             expect: vec!["O-O".into()],
             forbid: vec![],
             note: String::new(),
+            lang: None,
         };
         let c = check(
             &case,
@@ -249,6 +260,7 @@ mod tests {
             expect: vec!["Qxf7".into(), "mate".into()],
             forbid: vec!["good move".into()],
             note: String::new(),
+            lang: None,
         };
         let grounding = r#"{"continuation":"4. Qxf7#"}"#;
         let answer = "After Nf6 he plays Qxf7# — mate. Better is g6, then Bb5 and Qd4. \

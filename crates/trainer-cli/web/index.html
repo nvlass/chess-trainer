@@ -173,6 +173,9 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
   <span class="hint" id="libStatus"></span>
   <span class="grow"></span>
   <span class="hint" id="info"></span>
+  <select id="langSel" title="Language of the page and the coach's answers">
+    <option value="en">English</option><option value="el">Ελληνικά</option>
+  </select>
   <button id="btnSettings" title="LLM provider, API key and model">Settings</button>
 </header>
 
@@ -371,9 +374,57 @@ import {Chessboard, FEN, INPUT_EVENT_TYPE, COLOR} from "/vendor/cm-chessboard/sr
 import {Markers, MARKER_TYPE} from "/vendor/cm-chessboard/src/extensions/markers/Markers.js"
 import {Arrows, ARROW_TYPE} from "/vendor/cm-chessboard/src/extensions/arrows/Arrows.js"
 import {PromotionDialog, PROMOTION_DIALOG_RESULT_TYPE} from "/vendor/cm-chessboard/src/extensions/promotion-dialog/PromotionDialog.js"
+import EL from "/i18n/el.js"
 
 const $ = id => document.getElementById(id)
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+// --- language ------------------------------------------------------------------
+// The English text is the key; a missing translation shows the English.
+const TABLES = {el: EL}
+let LANG = "en"
+const norm = s => s.replace(/\s+/g, " ").trim()
+function t(s, v) {
+  let r = TABLES[LANG]?.[s] ?? s
+  if (v) r = r.replace(/\{(\w+)\}/g, (m, k) => k in v ? v[k] : m)
+  return r
+}
+const sideName = s => t(/^w/i.test(s) ? "White" : "Black")
+// The static page, captured in English before anything changes it.
+const STATIC = []
+{
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {acceptNode: n =>
+    n.parentElement.closest("script, code") || !norm(n.data) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT})
+  for (let n; (n = walk.nextNode());) STATIC.push({n, src: n.data})
+  for (const el of document.body.querySelectorAll("[title], [placeholder]"))
+    for (const a of ["title", "placeholder"]) if (el.hasAttribute(a)) STATIC.push({el, a, src: el.getAttribute(a)})
+}
+function applyStatic() {
+  document.documentElement.lang = LANG
+  for (const x of STATIC) {
+    const tr = t(norm(x.src))
+    if (x.n) x.n.data = x.src.match(/^\s*/)[0] + tr + x.src.match(/\s*$/)[0]
+    else x.el.setAttribute(x.a, tr)
+  }
+}
+// Review marks are data ({verdict, best}); the words are made here, in the
+// current language, and only written into the PGN on export.
+const REVIEW_KEYS = {inaccuracy: "Inaccuracy. {best} was best.", mistake: "Mistake. {best} was best.",
+                     blunder: "Blunder. {best} was best."}
+const reviewText = r => r ? t(REVIEW_KEYS[r.verdict], {best: r.best}) : ""
+// Any language's sentence, as written by an export (or by older versions).
+const REVIEW_PATTERNS = Object.entries(REVIEW_KEYS).flatMap(([verdict, key]) =>
+  [key, ...Object.values(TABLES).map(tb => tb[key]).filter(Boolean)].map(tpl => {
+    const [a, b] = tpl.split("{best}").map(x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    return {verdict, re: new RegExp(`${a}(\\S+?)${b}\\s*`)}
+  }))
+function parseReview(comment) {
+  for (const {verdict, re} of REVIEW_PATTERNS) {
+    const m = (comment || "").match(re)
+    if (m) return {review: {verdict, best: m[1]}, rest: (comment.slice(0, m.index) + comment.slice(m.index + m[0].length)).trim() || null}
+  }
+  return {review: null, rest: comment || null}
+}
 
 // --- state -------------------------------------------------------------
 // The game is a move tree. Each node: {san, uci, fen_after, comment,
@@ -385,7 +436,8 @@ const S = {
   root: null, cur: null, legal: null, busy: false, seq: 0,
 }
 function mkNode(parent, m) {
-  return {san: m.san, uci: m.uci, fen_after: m.fen_after, comment: m.comment || null,
+  const {review, rest} = parseReview(m.comment)
+  return {san: m.san, uci: m.uci, fen_after: m.fen_after, comment: rest, review,
           pre_comment: m.pre_comment || null, nags: m.nags || [], notes: [], eval_white: null,
           children: [], parent}
 }
@@ -477,22 +529,23 @@ async function refresh(animate = true) {
     const legal = await api("/api/legal", {fen})
     if (seq !== S.seq) return
     S.legal = legal
-    const st = legal.status === "checkmate" ? `checkmate — ${legal.side_to_move} is mated`
-      : legal.status === "draw" ? "draw" : `${legal.side_to_move} to move`
+    const side = sideName(legal.side_to_move)
+    const st = legal.status === "checkmate" ? t("checkmate — {side} is mated", {side})
+      : legal.status === "draw" ? t("draw") : t("{side} to move", {side})
     $("status").textContent = st
   } catch (e) { $("status").textContent = e.message }
   // Debounced: stepping quickly through a game only analyses where you stop.
   clearTimeout(S.analyseTimer)
   if (S.noEngine) return
   if ($("autoEngine").checked) {
-    $("evalText").textContent = "thinking…"
+    $("evalText").textContent = t("thinking…")
     S.analyseTimer = setTimeout(() => analyse(seq), 250)
   } else { $("lines").innerHTML = ""; $("evalText").textContent = "" }
 }
 
 async function analyse(seq = S.seq) {
   const fen = currentFen(), at = S.cur
-  $("evalText").textContent = "thinking…"
+  $("evalText").textContent = t("thinking…")
   try {
     const r = await api("/api/analyse", {fen, lines: 3})
     if (seq !== S.seq) return
@@ -501,7 +554,7 @@ async function analyse(seq = S.seq) {
     if (r.skipped) return analyse(seq)
     // Saved with the game as [%eval …] (White's point of view).
     if (at.parent && r.lines[0] && !at.eval_white) { at.eval_white = r.lines[0].eval_white; if (S.lib) markDirty() }
-    $("evalText").textContent = r.lines.length ? r.lines[0].eval_text : ""
+    $("evalText").textContent = r.lines.length ? evalWords(r.lines[0].eval_white) : ""
     $("lines").innerHTML = ""
     for (const l of r.lines) {
       const d = document.createElement("div"); d.className = "line"
@@ -510,7 +563,7 @@ async function analyse(seq = S.seq) {
       const [first, ...rest] = l.line.split(" (")[0].split(" ")
       const b = document.createElement("b"); b.textContent = first
       pv.append(b, " " + rest.join(" "))
-      pv.title = `depth ${l.depth}`
+      pv.title = t("depth {n}", {n: l.depth})
       d.append(ev, pv); $("lines").append(d)
     }
     board.removeArrows()
@@ -520,6 +573,15 @@ async function analyse(seq = S.seq) {
   }
 }
 
+// The server's eval_text in the page's language (same thresholds as
+// Score::describe_white).
+function evalWords(e) {
+  if (e.mate_in !== undefined) return e.mate_in === 0 ? t("checkmate on the board") : t("{side} mates in {n}", {side: sideName(e.mate_in > 0 ? "white" : "black"), n: Math.abs(e.mate_in)})
+  const cp = Math.round(Math.abs(e.pawns) * 100), side = sideName(e.pawns > 0 ? "white" : "black")
+  const shown = t("{p} pawns", {p: fmtEval(e)})
+  return t(cp < 30 ? "roughly equal ({shown})" : cp < 100 ? "{side} is slightly better ({shown})"
+    : cp < 300 ? "{side} is clearly better ({shown})" : "{side} is winning ({shown})", {side, shown})
+}
 function fmtEval(e) {
   if (e.mate_in !== undefined) return e.mate_in === 0 ? "#" : (e.mate_in > 0 ? `#${e.mate_in}` : `#-${-e.mate_in}`)
   const p = e.pawns; return (p > 0 ? "+" : "") + p.toFixed(2)
@@ -540,10 +602,10 @@ function renderMoves() {
     m.textContent = n.san
     for (const g of n.nags || []) if (NAG[g]) { const s = document.createElement("span"); s.className = `nag n${g}`; s.textContent = NAG[g]; m.append(s) }
     if (n.notes.length) m.append(" 💬")
-    if (n.notes.length) m.title = `${n.notes.length} coach answer${n.notes.length > 1 ? "s" : ""} here; saved with the PGN`
+    if (n.notes.length) m.title = t(n.notes.length > 1 ? "{n} coach answers here; saved with the PGN" : "1 coach answer here; saved with the PGN", {n: n.notes.length})
     m.onclick = () => { S.cur = n; refresh() }
     into.append(m, " ")
-    const c = commentText(n.comment)
+    const c = [reviewText(n.review), commentText(n.comment)].filter(Boolean).join(" ")
     if (c) { const s = document.createElement("span"); s.className = "cmt"; s.title = c; s.textContent = c.length > 140 ? c.slice(0, 140) + "…" : c; into.append(s, " ") }
     return !!c
   }
@@ -565,7 +627,7 @@ function renderMoves() {
   }
   addLine(box, S.root, true)
   renderGraph(); updateExplain()
-  if (!box.childNodes.length) box.innerHTML = '<span class="hint">No moves yet.</span>'
+  if (!box.childNodes.length) { const h = document.createElement("span"); h.className = "hint"; h.textContent = t("No moves yet."); box.append(h) }
   box.querySelector(".cur")?.scrollIntoView({block: "nearest"})
 }
 
@@ -610,12 +672,11 @@ function moveName(n) {
 function updateExplain() {
   const g = mistakeMark(S.cur), b = $("btnExplain")
   b.hidden = !g
-  if (g) b.textContent = `Explain ${moveName(S.cur)}`
+  if (g) b.textContent = t("Explain {move}", {move: moveName(S.cur)})
 }
 $("btnExplain").onclick = () => coach("mistake")
 
 // --- review ------------------------------------------------------------------
-const REVIEW_TEXT = /(Inaccuracy|Mistake|Blunder)\. \S+ was best\.\s*/g
 // Follow `line` (plies shaped like /api/pgn) from `parent`, adding what is
 // missing; a new first move becomes a variation.
 function mergeLine(parent, line) {
@@ -628,8 +689,8 @@ function mergeLine(parent, line) {
 }
 function applyReview(n, d) {
   n.eval_white = d.eval_white
-  const old = (n.comment || "").replace(REVIEW_TEXT, "").trim()
-  n.comment = [d.comment, old].filter(Boolean).join(" ") || null
+  n.review = d.review
+  n.comment = parseReview(n.comment).rest
   if (d.nag) n.nags = [...n.nags.filter(g => !NAG[g]), d.nag]
   else n.nags = n.nags.filter(g => g !== 2 && g !== 4 && g !== 6)
   if (d.line.length) mergeLine(n.parent, d.line)
@@ -640,18 +701,18 @@ function reviewSummary(main) {
     const side = n.parent.fen_after.split(" ")[1] === "w" ? "White" : "Black"
     for (const g of n.nags) if (g in c[side]) c[side][g]++
   }
-  const s = side => `${side}: ${c[side][6]} ?!, ${c[side][2]} ?, ${c[side][4]} ??`
+  const s = side => `${sideName(side)}: ${c[side][6]} ?!, ${c[side][2]} ?, ${c[side][4]} ??`
   return `${s("White")} · ${s("Black")}`
 }
 async function reviewGame() {
   if (S.review) { S.review.abort(); return }
   const main = mainLine()
-  if (!main.length) { alertMsg("Review: no moves to review yet."); return }
+  if (!main.length) { alertMsg(t("Review: no moves to review yet.")); return }
   const ctl = new AbortController(), root = S.root
-  S.review = ctl
-  $("btnReview").textContent = "Cancel review"
-  $("reviewStatus").textContent = `Reviewing 0/${main.length}…`
-  let changed = false
+  S.review = ctl; S.reviewDone = false
+  $("btnReview").textContent = t("Cancel review")
+  $("reviewStatus").textContent = t("Reviewing {n}/{total}…", {n: 0, total: main.length})
+  let changed = false, finished = false
   try {
     const r = await fetch("/api/review", {method: "POST", headers: {"Content-Type": "application/json"}, signal: ctl.signal,
                                           body: JSON.stringify({start_fen: S.game.start_fen, moves: main.map(n => n.uci)})})
@@ -660,16 +721,16 @@ async function reviewGame() {
       if (S.root !== root) { ctl.abort(); return }
       if (ev === "move") {
         applyReview(main[d.ply - 1], d); changed = true
-        $("reviewStatus").textContent = `Reviewing ${d.ply}/${d.total}…`
+        $("reviewStatus").textContent = t("Reviewing {n}/{total}…", {n: d.ply, total: d.total})
         renderMoves(); markDirty()
-      } else if (ev === "done") $("reviewStatus").textContent = reviewSummary(main)
-      else if (ev === "error") alertMsg(`Review: ${d.message}`)
+      } else if (ev === "done") { finished = S.reviewDone = true; $("reviewStatus").textContent = reviewSummary(main) }
+      else if (ev === "error") alertMsg(`${t("Review")}: ${t(d.message)}`)
     })
-  } catch (e) { if (e.name !== "AbortError") alertMsg(`Review: ${e.message}`) }
+  } catch (e) { if (e.name !== "AbortError") alertMsg(`${t("Review")}: ${t(e.message)}`) }
   if (S.review === ctl) S.review = null
-  $("btnReview").textContent = "Review game"
+  $("btnReview").textContent = t("Review game")
   if (S.root !== root) $("reviewStatus").textContent = ""
-  else if ($("reviewStatus").textContent.startsWith("Reviewing")) $("reviewStatus").textContent = changed ? "Review stopped; marks so far are kept." : ""
+  else if (!finished) $("reviewStatus").textContent = changed ? t("Review stopped; marks so far are kept.") : ""
 }
 $("btnReview").onclick = reviewGame
 
@@ -711,7 +772,7 @@ function setGame(g) {
   attachLine(S.root, g.plies || [])
   S.cur = S.root
   S.lib = null; S.dirty = false; clearTimeout(S.saveTimer); libStatus()
-  S.review?.abort(); $("reviewStatus").textContent = ""
+  S.review?.abort(); S.reviewDone = false; $("reviewStatus").textContent = ""
   $("gameTitle").textContent = S.game.title; $("gameTitle").title = S.game.title
   refresh()
 }
@@ -722,7 +783,7 @@ $("pgnDlg").addEventListener("close", async () => {
   if ($("pgnDlg").returnValue !== "ok") return
   try {
     const r = await api("/api/pgn", {pgn: $("pgnText").value})
-    if (!r.games.length) throw new Error("no games found")
+    if (!r.games.length) throw new Error(t("no games found"))
     S.games = r.games
     const sel = $("gameSel"); sel.innerHTML = ""
     r.games.forEach((g, i) => { const o = document.createElement("option"); o.value = i; o.textContent = `${i + 1}. ${g.title}`; sel.append(o) })
@@ -743,7 +804,8 @@ $("fenDlg").addEventListener("close", async () => {
 // The tree as the export endpoint wants it: a main line whose moves carry
 // their alternatives, each alternative continuing with its own main line.
 function nodeOut(n) {
-  return {uci: n.uci, comment: n.comment, pre_comment: n.pre_comment, nags: n.nags,
+  const comment = [reviewText(n.review), n.comment].filter(Boolean).join(" ") || null
+  return {uci: n.uci, comment, pre_comment: n.pre_comment, nags: n.nags,
           eval_white: n.eval_white, notes: n.notes, variations: []}
 }
 function lineOut(from) {
@@ -774,7 +836,7 @@ $("btnDownload").onclick = async () => {
     a.href = URL.createObjectURL(new Blob([r.pgn], {type: "application/x-chess-pgn"}))
     a.download = fileName(); a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-  } catch (e) { alertMsg(`Save PGN: ${e.message}`) }
+  } catch (e) { alertMsg(`${t("Download PGN")}: ${t(e.message)}`) }
 }
 
 // --- library -------------------------------------------------------------------
@@ -783,9 +845,9 @@ $("btnDownload").onclick = async () => {
 function libStatus(text) {
   const st = $("libStatus")
   if (text) { st.textContent = text; return }
-  st.title = S.lib ? `Library: ${S.lib.id}` : ""
-  st.textContent = S.lib ? `📚 ${S.lib.id.replace(/\.pgn$/, "")} · ${S.dirty ? "unsaved" : "saved"}`
-    : S.dirty ? "not in the library: Save keeps it" : ""
+  st.title = S.lib ? `${t("Library")}: ${S.lib.id}` : ""
+  st.textContent = S.lib ? `📚 ${S.lib.id.replace(/\.pgn$/, "")} · ${t(S.dirty ? "unsaved" : "saved")}`
+    : S.dirty ? t("not in the library: Save keeps it") : ""
 }
 function markDirty() {
   S.dirty = true; libStatus()
@@ -793,13 +855,13 @@ function markDirty() {
 }
 async function saveToLibrary(title, folder) {
   if (S.saving) { S.saveAgain = true; return }
-  S.saving = true; libStatus(S.lib ? "saving…" : "")
+  S.saving = true; libStatus(S.lib ? t("saving…") : "")
   try {
     const r = await api("/api/library/save", {id: S.lib?.id, modified: S.lib?.modified,
                                               title: title || "", folder: folder || "", game: exportBody()})
-    if (r.copied) alertMsg(`"${S.lib.id}" was changed elsewhere since you opened it; your version was saved as "${r.id}".`)
+    if (r.copied) alertMsg(t('"{old}" was changed elsewhere since you opened it; your version was saved as "{new}".', {old: S.lib.id, new: r.id}))
     S.lib = {id: r.id, modified: r.modified}; S.dirty = false
-  } catch (e) { alertMsg(`Library: ${e.message}`) }
+  } catch (e) { alertMsg(`${t("Library")}: ${t(e.message)}`) }
   S.saving = false; libStatus()
   if (S.saveAgain) { S.saveAgain = false; saveToLibrary() }
 }
@@ -809,7 +871,7 @@ function defaultName() {
   const tag = k => (S.game.headers.find(([h]) => h.toLowerCase() === k) || [])[1]
   const w = tag("white"), b = tag("black"), ev = tag("event"), d = (tag("date") || "").replace(/\.\?\?/g, "")
   if (w && b && w !== "?") return [`${w} - ${b}`, ev && ev !== "?" ? ev : "", d && !d.startsWith("?") ? d : ""].filter(Boolean).join(", ")
-  return `Analysis ${new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", ".")}`
+  return `${t("Analysis")} ${new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", ".")}`
 }
 $("btnSave").onclick = async () => {
   if (S.lib) { clearTimeout(S.saveTimer); return saveToLibrary() }
@@ -828,14 +890,14 @@ $("saveDlg").addEventListener("close", () => {
 
 const ago = ms => {
   const s = (Date.now() - ms) / 1000
-  return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago`
-    : new Date(ms).toLocaleDateString()
+  return s < 90 ? t("just now") : s < 5400 ? t("{n} min ago", {n: Math.round(s / 60)})
+    : s < 129600 ? t("{n} h ago", {n: Math.round(s / 3600)}) : new Date(ms).toLocaleDateString(LANG)
 }
 // A small form in a dialog: resolves to the field values, or null on cancel.
 // `check(values)` may throw to keep the dialog open with the message.
 function askFields(title, fields, okText, check) {
   return new Promise(resolve => {
-    $("askTitle").textContent = title; $("askOk").textContent = okText || "OK"; $("askErr").textContent = ""
+    $("askTitle").textContent = title; $("askOk").textContent = okText || t("OK"); $("askErr").textContent = ""
     const box = $("askFields"); box.innerHTML = ""
     const inputs = fields.map((f, i) => {
       const l = document.createElement("label"); l.textContent = f.label; l.htmlFor = `ask${i}`
@@ -851,7 +913,7 @@ function askFields(title, fields, okText, check) {
     const ok = async e => {
       e.preventDefault()
       const vals = inputs.map(i => i.value.trim())
-      try { await check?.(vals) } catch (err) { $("askErr").textContent = err.message; return }
+      try { await check?.(vals) } catch (err) { $("askErr").textContent = t(err.message); return }
       done(vals)
     }
     const done = v => { $("askOk").removeEventListener("click", ok); dlg.removeEventListener("close", cancel); if (dlg.open) dlg.close(); resolve(v) }
@@ -876,29 +938,30 @@ async function renderLibrary() {
   let r
   try { r = await api("/api/library") } catch (e) { box.innerHTML = ""; box.textContent = e.message; return }
   S.libFolders = r.folders
-  $("libRoot").textContent = `Stored as PGN files in ${r.root} (sub-folders are folders here; files you copy in show up too).`
+  $("libRoot").textContent = t("Stored as PGN files in {root} (sub-folders are folders here; files you copy in show up too).", {root: r.root})
   const q = $("libSearch").value.trim().toLowerCase()
   const shown = r.entries.filter(e => !q || [e.id, e.white, e.black, e.event, e.date].join(" ").toLowerCase().includes(q))
   box.innerHTML = ""
-  if (!r.entries.length && !r.folders.length) { box.innerHTML = '<div class="empty">No saved games yet. Use Save to add the current game.</div>'; return }
-  if (!shown.length && q) { box.innerHTML = '<div class="empty">Nothing matches.</div>'; return }
+  const empty = text => { const d = document.createElement("div"); d.className = "empty"; d.textContent = t(text); box.append(d) }
+  if (!r.entries.length && !r.folders.length) return empty("No saved games yet. Use Save to add the current game.")
+  if (!shown.length && q) return empty("Nothing matches.")
   const byFolder = new Map()
   if (!q) for (const f of r.folders) byFolder.set(f, [])
   for (const e of shown) { if (!byFolder.has(e.folder)) byFolder.set(e.folder, []); byFolder.get(e.folder).push(e) }
   const btn = (text, title, fn) => {
-    const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.title = title
+    const b = document.createElement("button"); b.type = "button"; b.textContent = t(text); b.title = t(title)
     b.onclick = ev => { ev.stopPropagation(); fn(b) }; return b
   }
-  const fail = err => { $("libRoot").textContent = err.message }
+  const fail = err => { $("libRoot").textContent = t(err.message) }
   for (const f of [...byFolder.keys()].sort()) {
     const games = byFolder.get(f)
     if (f || byFolder.size > 1) {
-      const h = document.createElement("div"); h.className = "folder"; h.textContent = f || "Top level"
+      const h = document.createElement("div"); h.className = "folder"; h.textContent = f || t("Top level")
       if (f) {
         const acts = document.createElement("span"); acts.className = "acts"
         acts.append(btn("Rename", "Rename or move this folder with everything in it", async () => {
           await flushIfOpen(id => id.startsWith(f + "/"))
-          const v = await askFields("Rename folder", [{label: "Folder (use / for sub-folders)", value: f}], "Rename",
+          const v = await askFields(t("Rename folder"), [{label: t("Folder (use / for sub-folders)"), value: f}], t("Rename"),
             async ([to]) => { if (to !== f) await api("/api/library/folder", {action: "rename", folder: f, to}) })
           if (!v || v[0] === f) return
           const to = v[0].replace(/^\/+|\/+$/g, "")
@@ -913,29 +976,30 @@ async function renderLibrary() {
       }
       box.append(h)
     }
-    if (!games.length && !r.folders.some(x => x.startsWith(f + "/"))) { const d = document.createElement("div"); d.className = "empty"; d.textContent = "Empty folder."; box.append(d) }
+    if (!games.length && !r.folders.some(x => x.startsWith(f + "/"))) { const d = document.createElement("div"); d.className = "empty"; d.textContent = t("Empty folder."); box.append(d) }
     for (const e of games) {
       const it = document.createElement("div"); it.className = "item"
       const what = document.createElement("div"); what.className = "what"
-      const t = document.createElement("div"); t.className = "t"
-      t.textContent = e.white && e.black ? `${e.white} – ${e.black}` : baseName(e.id)
+      const ttl = document.createElement("div"); ttl.className = "t"
+      ttl.textContent = e.white && e.black ? `${e.white} – ${e.black}` : baseName(e.id)
       const d = document.createElement("div"); d.className = "d"
-      d.textContent = e.error ? `Cannot read: ${e.error}` : [
+      d.textContent = e.error ? t("Cannot read: {error}", {error: e.error}) : [
         e.white && e.black ? baseName(e.id) : "",
         [e.event, e.date].filter(Boolean).join(" "), e.result && e.result !== "*" ? e.result : "",
-        `${Math.ceil(e.plies / 2)} moves`, e.variations ? `${e.variations} variation${e.variations > 1 ? "s" : ""}` : "",
-        e.notes ? `💬 ${e.notes}` : "", e.games > 1 ? `${e.games} games` : "", ago(e.modified),
+        t("{n} moves", {n: Math.ceil(e.plies / 2)}),
+        e.variations ? t(e.variations > 1 ? "{n} variations" : "1 variation", {n: e.variations}) : "",
+        e.notes ? `💬 ${e.notes}` : "", e.games > 1 ? t("{n} games", {n: e.games}) : "", ago(e.modified),
       ].filter(Boolean).join(" · ")
-      what.append(t, d)
+      what.append(ttl, d)
       const acts = document.createElement("div"); acts.className = "acts"
       acts.append(btn("Rename / move", "Change the file name or folder", async () => {
         await flushIfOpen(id => id === e.id)
         let moved = null
-        const v = await askFields("Rename or move", [
-          {label: "Name", value: baseName(e.id)},
-          {label: "Folder (empty = top level; a new name creates it)", value: e.folder, list: r.folders},
-        ], "Save", async ([name, folder]) => {
-          if (!name) throw new Error("The game needs a name.")
+        const v = await askFields(t("Rename or move"), [
+          {label: t("Name"), value: baseName(e.id)},
+          {label: t("Folder (empty = top level; a new name creates it)"), value: e.folder, list: r.folders},
+        ], t("Save"), async ([name, folder]) => {
+          if (!name) throw new Error(t("The game needs a name."))
           moved = (await api("/api/library/move", {id: e.id, name, folder})).id
         })
         if (!v || !moved) return
@@ -943,12 +1007,12 @@ async function renderLibrary() {
         renderLibrary()
       }))
       const del = btn("Delete", "Moves the file to the library's .trash folder", async () => {
-        if (del.dataset.armed !== "1") { del.dataset.armed = "1"; del.textContent = "Click to confirm"; return }
+        if (del.dataset.armed !== "1") { del.dataset.armed = "1"; del.textContent = t("Click to confirm"); return }
         try {
           await api("/api/library/trash", {id: e.id})
           if (S.lib?.id === e.id) { S.lib = null; S.dirty = true; libStatus() }
           renderLibrary()
-        } catch (err) { d.textContent = err.message }
+        } catch (err) { d.textContent = t(err.message) }
       })
       acts.append(del)
       it.append(what, acts)
@@ -958,8 +1022,8 @@ async function renderLibrary() {
   }
 }
 $("libNewFolder").onclick = async () => {
-  const v = await askFields("New folder", [{label: "Name (use / for sub-folders, e.g. Openings/Sicilian)", value: ""}], "Create",
-    async ([f]) => { if (!f) throw new Error("The folder needs a name."); await api("/api/library/folder", {action: "create", folder: f}) })
+  const v = await askFields(t("New folder"), [{label: t("Name (use / for sub-folders, e.g. Openings/Sicilian)"), value: ""}], t("Create"),
+    async ([f]) => { if (!f) throw new Error(t("The folder needs a name.")); await api("/api/library/folder", {action: "create", folder: f}) })
   if (v) renderLibrary()
 }
 async function openFromLibrary(id) {
@@ -973,10 +1037,10 @@ async function openFromLibrary(id) {
     // A file with several games is not edited in place (saving would drop the
     // others); Save then stores the current game as a new library game.
     if (r.games.length === 1) S.lib = {id: r.id, modified: r.modified}
-    else alertMsg(`"${id}" holds ${r.games.length} games; Save stores the one you work on as a new library game.`)
+    else alertMsg(t('"{id}" holds {n} games; Save stores the one you work on as a new library game.', {id, n: r.games.length}))
     S.dirty = false; libStatus()
     $("libDlg").close()
-  } catch (e) { alertMsg(`Library: ${e.message}`) }
+  } catch (e) { alertMsg(`${t("Library")}: ${t(e.message)}`) }
 }
 $("btnLibrary").onclick = () => { $("libSearch").value = ""; renderLibrary(); $("libDlg").showModal() }
 $("libSearch").oninput = () => renderLibrary()
@@ -996,8 +1060,9 @@ function setBusy(b) {
 async function coach(mode, side) {
   const text = $("question").value.trim()
   if ((mode === "ask" || mode === "plan") && !text) { $("question").focus(); return }
-  const label = {ask: "Ask", plan: "Check my plan", explore: `What's good for ${side === "white" ? "White" : "Black"}?`,
-                 mistake: mode === "mistake" ? `Explain ${moveName(S.cur)}` : ""}[mode]
+  const label = {ask: t("Ask"), plan: t("Check my plan"),
+                 explore: t(side === "white" ? "What's good for White?" : "What's good for Black?"),
+                 mistake: mode === "mistake" ? t("Explain {move}", {move: moveName(S.cur)}) : ""}[mode]
   const u = document.createElement("div"); u.className = "msg user"
   const ml = document.createElement("div"); ml.className = "mode"; ml.textContent = `${label} · ${moveLabel()}`
   u.append(ml); if (text) u.append(document.createTextNode(text))
@@ -1016,18 +1081,18 @@ async function coach(mode, side) {
     const r = await fetch("/api/coach", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})
     if (!r.ok) { const v = await r.json().catch(() => ({})); throw new Error(v.error || `HTTP ${r.status}`) }
     await readSse(r, (ev, data) => {
-      if (ev === "status") meta.textContent = data.message
+      if (ev === "status") meta.textContent = t(data.message)
       else if (ev === "tool_call") {
         const ch = document.createElement("span"); ch.className = "chip"
         ch.textContent = `${data.name} ${short(data.arguments)}`
         const pre = document.createElement("pre"); ch.append(pre)
         ch.onclick = () => ch.classList.toggle("open")
-        chips.append(ch); lastChip = pre; meta.textContent = `calling ${data.name}…`
+        chips.append(ch); lastChip = pre; meta.textContent = t("calling {name}…", {name: data.name})
       } else if (ev === "tool_result") { if (lastChip) lastChip.textContent = pretty(data.result) }
-      else if (ev === "text") { answer += data.text; ans.innerHTML = md(answer); meta.textContent = "writing…" }
+      else if (ev === "text") { answer += data.text; ans.innerHTML = md(answer); meta.textContent = t("writing…") }
       else if (ev === "done") {
         meta.textContent = `${data.model.split("/").pop()} · ${usageText(data)}` +
-          (data.truncated ? " · cut off at the token limit: restart with a larger --llm-max-tokens (or CHESS_TRAINER_LLM_MAX_TOKENS)" : "")
+          (data.truncated ? " · " + t("cut off at the token limit: restart with a larger --llm-max-tokens (or CHESS_TRAINER_LLM_MAX_TOKENS)") : "")
         showSpent(data.spent_usd, data.spent_incomplete)
         if (!data.empty && answer.trim()) {
           at.notes.push({model: data.model, mode: mode === "explore" ? `explore ${side}` : mode,
@@ -1036,35 +1101,36 @@ async function coach(mode, side) {
         }
         if (data.empty) {
           c.classList.add("err")
-          ans.textContent = `The model returned no answer text (finish reason: ${data.finish_reason || "none"}), ` +
-            "even after being asked once more. Try again, or pick another model. With --llm-log, the log shows what it did."
+          ans.textContent = t("The model returned no answer text (finish reason: {reason}), even after being asked once more. Try again, or pick another model. With --llm-log, the log shows what it did.",
+                              {reason: data.finish_reason || "none"})
         }
-      } else if (ev === "error") { c.classList.add("err"); meta.textContent = data.message }
+      } else if (ev === "error") { c.classList.add("err"); meta.textContent = t(data.message) }
     })
-  } catch (e) { c.classList.add("err"); meta.textContent = e.message }
+  } catch (e) { c.classList.add("err"); meta.textContent = t(e.message) }
   setBusy(false)
 }
-const num = n => n.toLocaleString("en-US")
+const num = n => n.toLocaleString(LANG)
 function usageText(d) {
-  let t = `${num(d.prompt_tokens)} prompt`
-  if (d.cached_prompt_tokens) t += ` (${num(d.cached_prompt_tokens)} cached)`
-  t += ` + ${num(d.completion_tokens)} completion`
-  if (d.reasoning_tokens) t += ` (${num(d.reasoning_tokens)} thinking)`
-  t += " tokens"
-  if (d.cost_usd !== null && d.cost_usd !== undefined) t += ` · $${d.cost_usd.toFixed(4)}`
-  return t
+  let s = t("{n} prompt", {n: num(d.prompt_tokens)})
+  if (d.cached_prompt_tokens) s += " " + t("({n} cached)", {n: num(d.cached_prompt_tokens)})
+  s += " + " + t("{n} completion", {n: num(d.completion_tokens)})
+  if (d.reasoning_tokens) s += " " + t("({n} thinking)", {n: num(d.reasoning_tokens)})
+  s += " " + t("tokens")
+  if (d.cost_usd !== null && d.cost_usd !== undefined) s += ` · $${d.cost_usd.toFixed(4)}`
+  return s
 }
 function showSpent(usd, incomplete) {
-  $("spent").textContent = usd > 0 || incomplete ? `session ≈ $${usd.toFixed(4)}${incomplete ? "+" : ""}` : ""
-  $("spent").title = incomplete ? "Some answers used a model without known prices" : "Estimated from the model's published prices"
+  S.spentArgs = [usd, incomplete]
+  $("spent").textContent = usd > 0 || incomplete ? t("session ≈ {usd}", {usd: `$${usd.toFixed(4)}${incomplete ? "+" : ""}`}) : ""
+  $("spent").title = t(incomplete ? "Some answers used a model without known prices" : "Estimated from the model's published prices")
 }
-const price = p => p ? `$${p.input}/$${p.output} per 1M` : "price unknown"
+const price = p => p ? t("{prices} per 1M", {prices: `$${p.input}/$${p.output}`}) : t("price unknown")
 
 // --- model selector -------------------------------------------------------------
 async function loadModels() {
   const r = await api("/api/models")
   $("catalogDate").textContent = r.catalog_updated
-  S.limits = `Up to ${r.max_tool_calls} tool calls in ${r.max_tool_rounds} rounds per question.`
+  S.limits = t("Up to {calls} tool calls in {rounds} rounds per question.", {calls: r.max_tool_calls, rounds: r.max_tool_rounds})
   const sel = $("modelSel"); sel.innerHTML = ""
   let found = false
   for (const p of r.presets) {
@@ -1077,28 +1143,32 @@ async function loadModels() {
   const local = r.provider === "local"
   for (const id of r.available) {
     const o = document.createElement("option"); o.value = id
-    o.textContent = id.split("/").pop() + (local ? " — local, free" : "")
+    o.textContent = id.split("/").pop() + (local ? ` — ${t("local, free")}` : "")
     o.dataset.note = `${r.provider_label}.`
     if (id === r.current) { o.selected = true; found = true }
     sel.append(o)
   }
   if (r.current && !found) {
     const o = document.createElement("option"); o.value = r.current; o.selected = true
-    o.textContent = `${r.current.split("/").pop()} — ${local ? "local, free" : price(r.current_prices)}`
+    o.textContent = `${r.current.split("/").pop()} — ${local ? t("local, free") : price(r.current_prices)}`
     o.dataset.note = `${r.provider_label}.`
     sel.append(o)
   }
   if (!r.current) {
     const o = document.createElement("option"); o.value = ""; o.selected = true; o.disabled = true
-    o.textContent = "No model chosen: open Settings"; sel.prepend(o)
+    o.textContent = t("No model chosen: open Settings"); sel.prepend(o)
   }
-  const c = document.createElement("option"); c.value = "__custom"; c.textContent = "Custom model id…"; sel.append(c)
+  const c = document.createElement("option"); c.value = "__custom"; c.textContent = t("Custom model id…"); sel.append(c)
+  // Small models often answer badly (or in English) in other languages.
+  const preset = r.presets.find(p => p.id === r.current)
+  S.langNote = r.current && LANG !== "en" && !(preset?.languages || []).includes(LANG)
+    ? t("Not checked in this language yet: larger models do better.") : ""
   $("modelNote").textContent = noteFor(sel)
 }
-const noteFor = sel => { const o = sel.selectedOptions[0]; return o && o.dataset.note ? `${o.dataset.note} ${S.limits || ""}`.trim() : "" }
+const noteFor = sel => { const o = sel.selectedOptions[0]; return [o?.dataset.note ? `${t(o.dataset.note)} ${S.limits || ""}` : "", S.langNote].join(" ").trim() }
 async function setModel(id) {
   try { await api("/api/model", {model: id}); await loadModels() }
-  catch (e) { alertMsg(`Model: ${e.message}`) }
+  catch (e) { alertMsg(`${t("Model")}: ${t(e.message)}`) }
 }
 $("modelSel").onchange = e => {
   const custom = e.target.value === "__custom"
@@ -1123,12 +1193,12 @@ function showProvider(id) {
   $("setKeyBox").hidden = !p.needs_key && !p.url_editable || id === "local"
   const k = p.key
   $("setKeyHint").textContent =
-    k.source && k.source !== "saved" ? `Using ${k.source} from the environment (${k.hint}); it takes precedence over a saved key.`
-    : k.set ? `A key is saved (${k.hint}). Leave empty to keep it.`
-    : p.needs_key ? `Required.${p.key_env ? ` Or set ${p.key_env} in the environment.` : ""}` : "Optional."
+    k.source && k.source !== "saved" ? t("Using {env} from the environment ({hint}); it takes precedence over a saved key.", {env: k.source, hint: k.hint})
+    : k.set ? t("A key is saved ({hint}). Leave empty to keep it.", {hint: k.hint})
+    : p.needs_key ? t("Required.") + (p.key_env ? " " + t("Or set {env} in the environment.", {env: p.key_env}) : "") : t("Optional.")
   $("setKeyClear").hidden = !(k.set && k.source === "saved")
   $("setModel").value = p.model || (id === SET.data.active ? SET.data.active_model || "" : "")
-  $("setModelHint").textContent = id === "fireworks" ? "Presets are listed in the coach panel; any Fireworks model id works." : ""
+  $("setModelHint").textContent = id === "fireworks" ? t("Presets are listed in the coach panel; any Fireworks model id works.") : ""
   $("setModels").innerHTML = ""
   setStatus("")
 }
@@ -1146,61 +1216,61 @@ $("btnSettings").onclick = async () => {
     SET.data = await api("/api/settings")
     $("setProv").innerHTML = ""
     for (const p of SET.data.providers) {
-      const o = document.createElement("option"); o.value = p.id; o.textContent = p.label; $("setProv").append(o)
+      const o = document.createElement("option"); o.value = p.id; o.textContent = t(p.label); $("setProv").append(o)
     }
     showProvider(SET.data.active || "fireworks")
     $("setFound").innerHTML = ""
-    $("setPath").textContent = (SET.data.path ? `Saved in ${SET.data.path} (readable only by you). ` : "") +
-      (SET.data.from_flags ? "The server was started with --llm-url; saving here switches away from it." : "")
+    $("setPath").textContent = (SET.data.path ? t("Saved in {path} (readable only by you).", {path: SET.data.path}) + " " : "") +
+      (SET.data.from_flags ? t("The server was started with --llm-url; saving here switches away from it.") : "")
     $("settingsDlg").showModal()
-  } catch (e) { alertMsg(`Settings: ${e.message}`) }
+  } catch (e) { alertMsg(`${t("Settings")}: ${t(e.message)}`) }
 }
 $("setProv").onchange = e => showProvider(e.target.value)
 $("catalogUpdate").onclick = async e => {
-  e.preventDefault(); setStatus("Checking for a newer model list…")
+  e.preventDefault(); setStatus(t("Checking for a newer model list…"))
   try {
     const r = await api("/api/models/update", {})
     await loadModels()
-    setStatus(r.changed ? `Updated: prices as of ${r.updated}.` : `Already up to date (${r.updated}).`, "ok")
-  } catch (err) { setStatus(err.message, "err") }
+    setStatus(t(r.changed ? "Updated: prices as of {date}." : "Already up to date ({date}).", {date: r.updated}), "ok")
+  } catch (err) { setStatus(t(err.message), "err") }
 }
-$("setKeyClear").onclick = () => { SET.clearKey = true; $("setKeyHint").textContent = "The saved key will be removed when you save."; $("setKeyClear").hidden = true }
+$("setKeyClear").onclick = () => { SET.clearKey = true; $("setKeyHint").textContent = t("The saved key will be removed when you save."); $("setKeyClear").hidden = true }
 $("setTest").onclick = async () => {
-  setStatus("Testing…")
+  setStatus(t("Testing…"))
   try {
     const r = await api("/api/settings/test", settingsBody())
     fillModels(r.models)
-    setStatus(`Connected: ${r.count} model${r.count === 1 ? "" : "s"} available (suggested in the Model field).`, "ok")
-  } catch (e) { setStatus(e.message, "err") }
+    setStatus(t(r.count === 1 ? "Connected: 1 model available (suggested in the Model field)." : "Connected: {n} models available (suggested in the Model field).", {n: r.count}), "ok")
+  } catch (e) { setStatus(t(e.message), "err") }
 }
 $("setDetect").onclick = async () => {
-  setStatus("Looking for llama.cpp (:8080), Ollama (:11434), LM Studio (:1234)…")
+  setStatus(t("Looking for llama.cpp (:8080), Ollama (:11434), LM Studio (:1234)…"))
   $("setFound").innerHTML = ""
   try {
     const r = await api("/api/settings/detect")
-    if (!r.servers.length) { setStatus("No local server found. Start llama-server, Ollama or LM Studio, then try again.", "err"); return }
-    setStatus(`Found ${r.servers.length}. Pick one:`, "ok")
+    if (!r.servers.length) { setStatus(t("No local server found. Start llama-server, Ollama or LM Studio, then try again."), "err"); return }
+    setStatus(t("Found {n}. Pick one:", {n: r.servers.length}), "ok")
     for (const s of r.servers) {
       const b = document.createElement("button"); b.type = "button"
-      b.textContent = `${s.name} at ${s.url} — ${s.models.length ? s.models.slice(0, 3).join(", ") + (s.models.length > 3 ? ", …" : "") : "no models loaded"}`
-      b.onclick = () => { showProvider("local"); $("setUrl").value = s.url; fillModels(s.models); setStatus(`${s.name} selected; choose the model, then save.`, "ok") }
+      b.textContent = `${t("{name} at {url}", {name: s.name, url: s.url})} — ${s.models.length ? s.models.slice(0, 3).join(", ") + (s.models.length > 3 ? ", …" : "") : t("no models loaded")}`
+      b.onclick = () => { showProvider("local"); $("setUrl").value = s.url; fillModels(s.models); setStatus(t("{name} selected; choose the model, then save.", {name: s.name}), "ok") }
       $("setFound").append(b)
     }
-  } catch (e) { setStatus(e.message, "err") }
+  } catch (e) { setStatus(t(e.message), "err") }
 }
 $("setSave").onclick = async () => {
-  setStatus("Saving…")
+  setStatus(t("Saving…"))
   try {
     const r = await api("/api/settings", settingsBody())
     $("settingsDlg").close()
     await loadModels()
-    if (r.warning) alertMsg(`Settings saved, but the coach cannot start yet: ${r.warning}`)
-  } catch (e) { setStatus(e.message, "err") }
+    if (r.warning) alertMsg(t("Settings saved, but the coach cannot start yet: {why}", {why: t(r.warning)}))
+  } catch (e) { setStatus(t(e.message), "err") }
 }
 
 function moveLabel() {
   const fen = currentFen(); const {n, white} = moveNo(fen)
-  return `move ${n}, ${white ? "White" : "Black"} to move`
+  return t("move {n}, {side} to move", {n, side: sideName(white ? "white" : "black")})
 }
 const short = a => { try { const o = JSON.parse(a); return Object.values(o).filter(v => v !== null && v !== "").join(" · ") } catch { return a } }
 const pretty = s => { try { return JSON.stringify(JSON.parse(s), null, 1) } catch { return s } }
@@ -1267,7 +1337,8 @@ function md(src) {
 // --- start -------------------------------------------------------------------
 // --- engine download ---------------------------------------------------------
 function showEngine(name) {
-  $("info").textContent = name || "no engine"
+  S.engineName = name
+  $("info").textContent = name || t("no engine")
   $("engineName").textContent = name || "Stockfish"
   $("noEngine").hidden = !!name
   S.noEngine = !name
@@ -1277,36 +1348,55 @@ async function offerStockfish() {
   try {
     const o = await api("/api/engine/offer")
     $("sfOffer").innerHTML = ""
-    $("sfOffer").append(`${o.version} for this computer: `)
+    $("sfOffer").append(t("{version} for this computer:", {version: o.version}) + " ")
     const a = document.createElement("a"); a.href = o.url; a.target = "_blank"; a.rel = "noopener"
-    a.textContent = o.file; $("sfOffer").append(a, `, ${Math.round(o.size / 1e6)} MB, from the official GitHub releases; checked against its published SHA-256.`)
-    $("sfInstall").textContent = `Download ${o.version} (${Math.round(o.size / 1e6)} MB)`
+    a.textContent = o.file; $("sfOffer").append(a, t(", {mb} MB, from the official GitHub releases; checked against its published SHA-256.", {mb: Math.round(o.size / 1e6)}))
+    $("sfInstall").textContent = t("Download {version} ({mb} MB)", {version: o.version, mb: Math.round(o.size / 1e6)})
     $("sfInstall").disabled = false
-  } catch (e) { $("sfOffer").textContent = `Could not reach GitHub: ${e.message}` }
+  } catch (e) { $("sfOffer").textContent = t("Could not reach GitHub: {why}", {why: e.message}) }
 }
 $("sfInstall").onclick = async () => {
-  $("sfInstall").disabled = true; $("sfProgress").hidden = false; $("sfStatus").textContent = "Downloading…"
+  $("sfInstall").disabled = true; $("sfProgress").hidden = false; $("sfStatus").textContent = t("Downloading…")
   try { await api("/api/engine/install", {}) } catch (e) { $("sfStatus").textContent = e.message; return }
   const poll = async () => {
     const st = await api("/api/engine/status").catch(e => ({error: e.message}))
     if (st.total) { $("sfProgress").max = st.total; $("sfProgress").value = st.done
-      $("sfStatus").textContent = `Downloading… ${Math.round(st.done / 1e6)} of ${Math.round(st.total / 1e6)} MB` }
+      $("sfStatus").textContent = t("Downloading… {done} of {total} MB", {done: Math.round(st.done / 1e6), total: Math.round(st.total / 1e6)}) }
     if (st.running) return setTimeout(poll, 500)
     $("sfProgress").hidden = true
-    if (st.error) { $("sfStatus").textContent = `Failed: ${st.error}`; $("sfInstall").disabled = false; return }
+    if (st.error) { $("sfStatus").textContent = t("Failed: {why}", {why: st.error}); $("sfInstall").disabled = false; return }
     const i = await api("/api/info"); showEngine(i.engine); refresh()
   }
   poll()
 }
 
+// Switching re-words everything on the page; coach answers keep their language.
+function setLang(code) {
+  LANG = code in TABLES ? code : "en"
+  $("langSel").value = LANG
+  applyStatic()
+  $("btnReview").textContent = t(S.review ? "Cancel review" : "Review game")
+  if (S.reviewDone) $("reviewStatus").textContent = reviewSummary(mainLine())
+  if (S.engineName !== undefined) $("info").textContent = S.engineName || t("no engine")
+  if (S.spentArgs) showSpent(...S.spentArgs)
+  libStatus()
+  if (S.cur) { updateExplain(); refresh(false) }
+  loadModels().catch(e => { $("modelNote").textContent = t(e.message) })
+}
+$("langSel").onchange = async e => {
+  setLang(e.target.value)
+  try { await api("/api/language", {language: LANG}) } catch (err) { alertMsg(t(err.message)) }
+}
+
 api("/api/info").then(i => {
+  if (i.language && i.language !== LANG) setLang(i.language)
   showEngine(i.engine)
   showSpent(i.spent_usd, i.spent_incomplete)
   // First run: no provider and no local server found. Settings comes up once.
   if (i.needs_setup) $("btnSettings").click()
 }).catch(() => {})
-loadModels().catch(e => { $("modelNote").textContent = e.message })
-refresh()
+loadModels().catch(e => { $("modelNote").textContent = t(e.message) })
+setGame({title: "", start_fen: START, plies: []})
 </script>
 </body>
 </html>

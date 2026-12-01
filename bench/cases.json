@@ -251,5 +251,80 @@
       "positional"
     ],
     "note": "ignores_threat: ...Qxg2 (then ...Qxh1) was already threatened; 5.O-O was best (Stockfish -0.55 vs -7.47). Inside a full-game review this can classify as worse_despite_material."
+  },
+  {
+    "id": "el-opera13-plan-order",
+    "fen": "3rkb1r/p2nqppp/5n2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR3R w k - 3 13",
+    "context": "Opera game, after 12...Rd8",
+    "mode": "plan",
+    "text": "Σκεφτόμουν πρώτα Bxf6 για να φύγει ο αμυνόμενος, και μετά Rxd7.",
+    "expect": [
+      "Rxd7"
+    ],
+    "note": "Greek copy of opera13-plan-order: answer in Greek, moves in SAN.",
+    "lang": "el"
+  },
+  {
+    "id": "el-scholar-ask-threat",
+    "fen": "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3",
+    "context": "After 1.e4 e5 2.Qh5 Nc6 3.Bc4",
+    "mode": "ask",
+    "text": "Τι απειλούν τα Λευκά εδώ;",
+    "expect": [
+      "Qxf7",
+      "ματ"
+    ],
+    "note": "Greek copy of scholar-ask-threat: answer in Greek, moves in SAN.",
+    "lang": "el"
+  },
+  {
+    "id": "el-opera16-explore-white",
+    "fen": "4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16",
+    "context": "Opera game, after 15...Nxd7",
+    "mode": "explore",
+    "expect": [
+      "Qb8",
+      "ματ"
+    ],
+    "note": "Greek copy of opera16-explore-white: answer in Greek, moves in SAN.",
+    "text": "",
+    "lang": "el"
+  },
+  {
+    "id": "el-greek-gift-plan",
+    "fen": "rnbq1rk1/pppnbppp/4p3/3pP3/3P4/2NB1N2/PPP2PPP/R1BQK2R w KQ - 5 7",
+    "context": "French Defence, after 1.e4 e6 2.d4 d5 3.Nc3 Nf6 4.e5 Nfd7 5.Nf3 Be7 6.Bd3 O-O",
+    "mode": "plan",
+    "text": "Πάω για το ελληνικό δώρο: Bxh7+ και μετά Ng5+.",
+    "expect": [
+      "Bxg5"
+    ],
+    "note": "Greek copy of greek-gift-plan: answer in Greek, moves in SAN.",
+    "lang": "el"
+  },
+  {
+    "id": "el-mistake-scholar-allows-mate",
+    "fen": "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3",
+    "context": "1.e4 e5 2.Qh5 Nc6 3.Bc4",
+    "mode": "mistake Nf6",
+    "expect": [
+      "Qxf7#"
+    ],
+    "note": "Greek copy of mistake-scholar-allows-mate: answer in Greek, moves in SAN.",
+    "text": "",
+    "lang": "el"
+  },
+  {
+    "id": "el-mistake-queen-hangs",
+    "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2",
+    "context": "1.e4 e5 2.Nf3",
+    "mode": "mistake Qg5",
+    "expect": [
+      "Nxg5",
+      "βασίλισσα"
+    ],
+    "note": "Greek copy of mistake-queen-hangs: answer in Greek, moves in SAN.",
+    "text": "",
+    "lang": "el"
   }
 ]

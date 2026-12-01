@@ -99,7 +99,13 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     move, and features; `message()` = context + mode instructions + bundle.
     Mode instructions go in the user turn (not the system prompt) so all
     modes share one conversation.
-  - `bench.rs` benchmark cases and literal answer checks.
+  - `bench.rs` benchmark cases and literal answer checks; a case's `lang`
+    requires the answer in that language (`lang::written_in`).
+  - `lang.rs` `Lang` (en, el): `apply` appends the answer-language
+    instruction (with the Greek chess glossary) to a user turn — done by
+    the callers (`serve`, `study`, `bench`), so `--llm-log` shows it. Tool
+    output stays English; moves stay English SAN. Presets list the
+    languages the bench passed in (`models.json` `languages`).
 - `crates/trainer-cli` — `chess-trainer` binary (clap).
   - `settings.rs` providers (Fireworks, OpenRouter, local, custom), the
     settings file, `Endpoint` resolution, local server detection
@@ -132,10 +138,17 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     header check + JSON-only bodies stop other sites from using the key.
     The page has no chess logic: `/api/legal` returns legal moves with SAN
     and resulting FEN. `/api/review` streams `move` events (verdict, NAG
-    ?! = $6 / ? = $2 / ?? = $4, `eval_white`, "Mistake. X was best.", the
+    ?! = $6 / ? = $2 / ?? = $4, `eval_white`, `review: {verdict, best}`, the
     better line as `/api/pgn`-shaped plies, 8 plies max) one engine lock per
     move; the page merges them into the tree (re-review replaces its own
-    comment and NAG) and draws the eval graph. `web/vendor/cm-chessboard` is a vendored subset
+    mark and NAG) and draws the eval graph.
+    Languages: the page's English text is the key into `web/i18n/el.js`
+    (missing = English); the static page is captured once at start, dynamic
+    text goes through `t()`. Text the code writes is kept as data (review
+    marks, evals) and worded by the page; only PGN export writes the
+    sentence, in the current language, and loading recognises it in any.
+    The setting: `language` in the settings file, `/api/language`,
+    `--lang` / `$CHESS_TRAINER_LANG`. `web/vendor/cm-chessboard` is a vendored subset
     (see its VERSION); every served file is listed in `ASSETS`. `--json` prints the
   exact shape tools will return. `study` has `ask <text>`, `plan <idea>`,
   `explore [white|black] [text]`, `forget`.
@@ -333,42 +346,12 @@ stream only the final explanation.
     (2); the arm64 macOS build needed "Re-run failed jobs" again.
 
 **Plan for 0.2.0** (in order; README's Roadmap mirrors it):
-0. **Languages: Greek** (first, so later UI is written localized; goes into
-   0.2.0-rc1). One setting changes the interface and the narration.
-   - Setting: `language` ("en" | "el") in the settings file (`Settings`,
-     settings.rs), returned by `/api/info`, saved by a selector in the page
-     header (and in Settings); `--lang` / `$CHESS_TRAINER_LANG` for
-     `study`/`bench`. Default "en"; no locale guessing.
-   - UI: no build step, so a plain string table per language
-     (`web/i18n/en.json`, `el.json`, listed in `ASSETS`), a `t(key)` helper
-     and `data-i18n` attributes; switching re-renders without reload.
-     Missing keys fall back to English.
-   - Narration: one line in the user turn ("Write your answer in Greek. Keep
-     moves in standard SAN with English piece letters (N, B, R, Q, K).")
-     next to the mode instructions, so a language switch mid-conversation
-     works like a mode switch. Tool output, facts and `*_in_words` stay
-     English — the model translates prose, never chess. Keeping SAN in
-     English letters keeps the bench's ungrounded-move check working.
-   - Code-written text is data, not prose: the server sends enums plus
-     arguments (`/api/review` `move` events: `{"verdict": "mistake",
-     "best": "Nf6"}`), the tree stores them, and the page renders them via
-     the string table in the current language, so switching language
-     re-labels existing marks. Only PGN export writes the sentence (in the
-     current language); import recognises the sentence in every language
-     and turns it back into the enum (replaces the `REVIEW_TEXT` regex;
-     re-review replaces its own entry by enum). Coach notes are prose and
-     keep the language they were written in.
-   - Models: presets get a `languages` field (tested ones only); the
-     selector warns when the current model is not marked for Greek. Bench:
-     Greek variants of a few cases (`lang` per case), checks that the
-     answer is mostly Greek letters plus the usual grounding checks; run on
-     the presets to decide which ones get "el".
-   - Glossary for consistent Greek chess terms in the instruction (from
-     the user): pin = κάρφωμα, fork = διπλή επίθεση (casually πηρούνι),
-     exchange of pieces / trade = ανταλλαγή, giving up / winning the
-     exchange (rook for a minor piece) = δίνει / κερδίζει τη διαφορά
-     (διαφορά υλικού). Have a Greek player check the
-     UI strings and a few answers.
+0. **Languages: Greek** — done (2026-12-01; goes into 0.2.0-rc1). One
+   setting changes the interface and the narration; the user's glossary
+   is in `lang.rs`. Still open: a Greek player checks the UI strings
+   (`web/i18n/el.js`, e.g. "Σοβαρό λάθος" for blunder) and a few answers;
+   coach-note prefixes in exported PGN ("Coach (model), asked …") and
+   server error texts not in `el.js` stay English.
 1. Bench cases per mistake kind for `review --explain` facts (1), and
    `mistake` mode in `study`.
 2. Rolling window (3) in `trainer-core`: pure window detection over the

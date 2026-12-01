@@ -41,7 +41,7 @@ each side has. Use them for any claim about who wins or gives up material; \
 \"up the exchange\" means an extra rook against an extra minor piece.
 
 Answer briefly and concretely in plain prose for a club player, using SAN. \
-Reply in the user's language.";
+Reply in the user's language unless the message names a language.";
 
 pub enum Event<'a> {
     ToolCall {

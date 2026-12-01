@@ -100,6 +100,9 @@ pub struct Settings {
     pub provider: Option<String>,
     #[serde(default)]
     pub providers: BTreeMap<String, Saved>,
+    /// Interface and answer language; None = English.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<trainer_llm::lang::Lang>,
 }
 
 /// The provider the coach talks to, fully resolved.
@@ -320,6 +323,19 @@ mod tests {
 
     fn no_env(_: &str) -> Option<String> {
         None
+    }
+
+    #[test]
+    fn language_is_saved_and_older_files_read_as_english() {
+        let s = Settings {
+            language: Some(trainer_llm::lang::Lang::El),
+            ..Settings::default()
+        };
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(text.contains(r#""language":"el""#), "{text}");
+        assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), s);
+        let old: Settings = serde_json::from_str(r#"{"providers":{}}"#).unwrap();
+        assert_eq!(old.language, None);
     }
 
     #[test]

@@ -21,6 +21,9 @@ pub struct ModelPreset {
     pub max_tokens: u32,
     #[serde(default)]
     pub note: String,
+    /// Languages besides English that the benchmark showed it answers well in.
+    #[serde(default)]
+    pub languages: Vec<crate::lang::Lang>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

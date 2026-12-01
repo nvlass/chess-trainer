@@ -138,3 +138,28 @@ Black's queen on g5 a White weakness in the Blackburne–Shilling case, and
 GLM garbled a line in the positional case ("10. Bh5 11. O-O" where the
 facts had other moves).
 
+### Greek answers
+
+Six cases with `"lang": "el"` (ids `el-…`): Greek copies of two plan cases,
+an ask, an explore and two explain-mistake cases, the user's words in
+Greek. Besides the usual checks, the answer must be written in Greek: more
+Greek than Latin letters (moves are Latin) and no letters from a third
+script. Same day
+([results/2026-12-01-fireworks-greek.jsonl](results/2026-12-01-fireworks-greek.jsonl)):
+
+| Model | Passed (of 6) | Cost |
+|---|---|---|
+| glm-5p3-flash | 6 | $0.009 |
+| deepseek-v4p1-flash | 6 | $0.011 |
+| minimax-m3 | 6 | $0.015 |
+| nemotron-lightning-3p5-30b-a3b | 3 | $0.004 |
+
+Read, not just checked: GLM, DeepSeek and MiniMax write natural Greek with
+the glossary's terms ("παίρνει τη βασίλισσα", "απόλυτο κάρφωμα") and
+sometimes gloss "σοβαρό λάθος (blunder)". Nemotron's Greek is broken: Hebrew
+and Arabic words mixed in, "σπόρους" (seeds) for points, English tool text
+quoted as is. The first three got `"languages": ["el"]` in `models.json`;
+the page warns for any other model. An earlier run (same cases) showed
+DeepSeek quoting "White mates in 1" verbatim, so the instruction now says
+to put the English `*_text` fields into Greek.
+

@@ -24,6 +24,7 @@ use trainer_core::analysis::{Analyzer, Verdict};
 use trainer_core::engine::color_name;
 use trainer_core::engine::{Engine, Limit};
 use trainer_core::{board_view, notation, pgn, Board};
+use trainer_llm::lang::Lang;
 use trainer_llm::modes::{self, Mode};
 use trainer_llm::{Event, Session};
 
@@ -44,6 +45,8 @@ struct App {
     /// Estimated spend since the server started (USD), and whether some
     /// exchange had no known price.
     spent: Mutex<(f64, bool)>,
+    /// Interface and answer language: `--lang`, else the saved setting.
+    lang: Mutex<Lang>,
 }
 
 type Shared = Arc<App>;
@@ -94,6 +97,7 @@ macro_rules! asset {
 const CM: &str = "vendor/cm-chessboard/";
 static ASSETS: &[(&str, &[u8])] = &[
     asset!("index.html"),
+    asset!("i18n/el.js"),
     asset!("vendor/cm-chessboard/LICENSE"),
     asset!("vendor/cm-chessboard/src/Chessboard.js"),
     asset!("vendor/cm-chessboard/src/model/ChessboardState.js"),
@@ -171,6 +175,7 @@ pub fn serve(
         limit,
         coach: Mutex::new(None),
         ep: Mutex::new(llm.active().clone()),
+        lang: Mutex::new(llm.lang()),
         analyse_gen: std::sync::atomic::AtomicU64::new(0),
         llm,
         engine_name: Mutex::new(engine_name),
@@ -197,6 +202,7 @@ pub fn serve(
         .route("/api/model", post(set_model))
         .route("/api/models/update", post(update_models))
         .route("/api/settings", get(get_settings).post(save_settings))
+        .route("/api/language", post(set_language))
         .route("/api/settings/test", post(test_settings))
         .route("/api/settings/detect", get(detect))
         .route("/api/engine/offer", get(engine_offer))
@@ -280,7 +286,26 @@ async fn info(State(app): State<Shared>) -> Json<Value> {
         "assets": CM,
         "spent_usd": spent,
         "spent_incomplete": unpriced,
+        "language": *lock(&app.lang),
+        "languages": Lang::ALL,
     }))
+}
+
+#[derive(Deserialize)]
+struct LanguageReq {
+    language: Lang,
+}
+
+/// The page's language selector: used for the next answer and saved.
+async fn set_language(State(app): State<Shared>, Json(r): Json<LanguageReq>) -> Response {
+    blocking_json(move || {
+        *lock(&app.lang) = r.language;
+        let mut saved = settings::load();
+        saved.language = Some(r.language).filter(|l| *l != Lang::En);
+        settings::save(&saved).map_err(|e| format!("{e:#}"))?;
+        Ok(json!({"language": r.language}))
+    })
+    .await
 }
 
 async fn blocking_json<F>(f: F) -> Response
@@ -1044,18 +1069,14 @@ fn verdict_nag(v: Verdict) -> Option<u16> {
 const REVIEW_LINE_PLIES: usize = 8;
 
 /// One reviewed move for the page: verdict, NAG, eval after it (White's
-/// view), a Lichess-style comment, and the engine's better line as plies
-/// shaped like `/api/pgn` (only when the move was an inaccuracy or worse).
+/// view), `review` (verdict + better move, which the page words in its
+/// language: "Mistake. Nf6 was best."), and the engine's better line as
+/// plies shaped like `/api/pgn` (only when the move was an inaccuracy or worse).
 fn review_entry(board: &Board, ply: usize, j: &trainer_core::analysis::MoveJudgement) -> Value {
     let mover = board.side_to_move();
     let nag = verdict_nag(j.verdict);
-    let (comment, line) = match nag {
+    let (review, line) = match nag {
         Some(_) if !j.best.is_empty() && j.best != j.played => {
-            let verdict = match j.verdict {
-                Verdict::Inaccuracy => "Inaccuracy",
-                Verdict::Mistake => "Mistake",
-                _ => "Blunder",
-            };
             let mut b = board.clone();
             let plies: Vec<pgn::Ply> = j
                 .best_line_moves
@@ -1068,17 +1089,17 @@ fn review_entry(board: &Board, ply: usize, j: &trainer_core::analysis::MoveJudge
                 })
                 .collect();
             (
-                Some(format!("{verdict}. {} was best.", j.best)),
+                json!({"verdict": j.verdict, "best": j.best}),
                 line_json(board.clone(), &plies),
             )
         }
-        _ => (None, json!([])),
+        _ => (json!(null), json!([])),
     };
     json!({
         "ply": ply, "played": j.played, "verdict": j.verdict, "nag": nag,
         "loss_pawns": j.loss_cp as f64 / 100.0,
         "eval_white": j.eval_after.white_pov(mover),
-        "best": j.best, "comment": comment, "line": line,
+        "best": j.best, "review": review, "line": line,
     })
 }
 
@@ -1240,6 +1261,7 @@ fn run_coach(
             modes::message(ctx, m, board, &b, text)
         }
     };
+    let msg = lock(&app.lang).apply(msg);
     let before = s.usage;
     let mut rec = crate::coach_log::Recorder::new(
         "serve",
@@ -1337,11 +1359,7 @@ mod export_tests {
             json!({"mate_in": 1}),
             "White's view: White mates"
         );
-        let comment = e["comment"].as_str().unwrap();
-        assert!(
-            comment.starts_with("Blunder. ") && comment.ends_with(" was best."),
-            "{comment}"
-        );
+        assert_eq!(e["review"], json!({"verdict": "blunder", "best": j.best}));
         let line = e["line"].as_array().unwrap();
         assert_eq!(line[0]["san"], json!(j.best));
         assert!(line.len() <= REVIEW_LINE_PLIES && line[0]["fen_after"].is_string());
@@ -1350,7 +1368,7 @@ mod export_tests {
         let good = notation::parse_uci(&board, "g7g6").unwrap();
         let e = review_entry(&board, 6, &a.judge_move(&board, good).unwrap());
         assert_eq!(
-            (e["nag"].clone(), e["comment"].clone(), e["line"].clone()),
+            (e["nag"].clone(), e["review"].clone(), e["line"].clone()),
             (json!(null), json!(null), json!([]))
         );
     }

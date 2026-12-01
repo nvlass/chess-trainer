@@ -222,6 +222,17 @@ thinking, so raise it if answers are cut off.
 For a local `llama-server`, use `--llm-url http://localhost:8080/v1` (no key
 needed for `http://`). `--llm-verbose` shows tool results.
 
+**Language.** The selector at the top right switches the page and the
+coach's answers between English and Greek (Ελληνικά); the choice is saved
+with the settings and used by `study` too (`--lang el` or
+`CHESS_TRAINER_LANG=el` for one run). Moves stay in standard notation
+(Nf6, O-O). Review marks follow the language: "Λάθος. Καλύτερο ήταν το
+Nf6." in Greek, and a saved game shows them in whichever language is
+chosen. Coach answers keep the language they were written in. The model
+list marks the models whose Greek answers passed the benchmark (GLM 5.3
+Flash, DeepSeek V4.1 Flash, MiniMax M3); the smallest one writes poor
+Greek.
+
 Global options: `--depth N` (default 18), `--movetime MS`, `--json`, `--ascii`.
 
 ## Layout
@@ -271,8 +282,8 @@ Done:
 
 Next (0.2.0):
 
-- [ ] Languages: Greek for the interface and the coach's answers (one
-      setting; moves stay in standard notation). Best with the larger models
+- [x] Languages: Greek for the interface and the coach's answers (one
+      setting; moves stay in standard notation)
 - [ ] Plan drift: flag stretches of several moves whose combined loss is
       large although no single move is marked, compare the moves played with
       the engine's plan, and explain the difference ("you were pursuing X,

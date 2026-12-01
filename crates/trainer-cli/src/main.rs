@@ -13,6 +13,7 @@ use trainer_core::analysis::{Analyzer, Verdict};
 use trainer_core::engine::{Engine, Limit};
 use trainer_core::{board_view, features, notation, pgn, Board};
 use trainer_llm::bench::Case as BenchCase;
+use trainer_llm::lang::Lang;
 use trainer_llm::modes::{self, Mode};
 use trainer_llm::provider::{Prices, Provider};
 use trainer_llm::{Event, OpenAiCompatible, OpenAiConfig, Session};
@@ -103,8 +104,19 @@ struct LlmArgs {
     /// Show tool calls and results while the coach works.
     #[arg(long, global = true)]
     llm_verbose: bool,
+    /// Language of the coach's answers (and the web UI): en, el. Default:
+    /// the one chosen in the web UI, else English.
+    #[arg(long, global = true, env = "CHESS_TRAINER_LANG", value_parser = parse_lang)]
+    lang: Option<Lang>,
     #[arg(skip)]
     resolved: std::sync::OnceLock<Endpoint>,
+}
+
+fn parse_lang(s: &str) -> Result<Lang, String> {
+    Lang::parse(s).ok_or_else(|| {
+        let codes: Vec<_> = Lang::ALL.iter().map(|l| l.code()).collect();
+        format!("unknown language '{s}' (one of: {})", codes.join(", "))
+    })
 }
 
 fn env_var(k: &str) -> Option<String> {
@@ -162,6 +174,13 @@ impl LlmArgs {
             ep.model = trainer_llm::models::presets().first().map(|p| p.id.clone());
         }
         ep
+    }
+
+    /// `--lang`, else the language saved by the web UI, else English.
+    fn lang(&self) -> Lang {
+        self.lang
+            .or_else(|| settings::load().language)
+            .unwrap_or_default()
     }
 
     /// Resolved once per run.
@@ -868,6 +887,7 @@ fn study(
                             modes::message(&context, m, &board, &b, text)
                         }
                     };
+                    let msg = llm.lang().apply(msg);
                     let rec = coach_log::Recorder::new(
                         "study",
                         &coach_log::mode_label(mode),
@@ -1007,7 +1027,10 @@ fn bench(
             }
         };
         let mut s = llm.session()?;
+        // The language instruction's examples are not grounding.
         let mut grounding = msg.clone();
+        let lang = case.lang.or(llm.lang).unwrap_or_default();
+        let msg = lang.apply(msg);
         let mut tool_calls = Vec::new();
         let started = std::time::Instant::now();
         let result = s.ask(
@@ -1087,6 +1110,9 @@ fn bench_problems(c: &trainer_llm::bench::Checks, error: Option<&str>) -> String
     }
     if c.truncated {
         p.push("cut off".into());
+    }
+    if c.wrong_language {
+        p.push("not in the case's language".into());
     }
     if p.is_empty() {
         String::new()

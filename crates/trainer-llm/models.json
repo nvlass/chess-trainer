@@ -1,16 +1,16 @@
 {
-  "updated": "2026-11-30",
+  "updated": "2026-12-01",
   "models":
   [
     {"id": "accounts/fireworks/models/deepseek-v4p1-flash", "label": "DeepSeek V4.1 Flash", "url": "https://api.fireworks.ai/inference/v1",
      "prices": {"input": 0.30, "cached_input": 0.006, "output": 1.20}, "max_tokens": 4096,
-     "note": "Best value in the benchmark (12/12)."},
+     "note": "Best value in the benchmark (12/12).", "languages": ["el"]},
     {"id": "accounts/fireworks/models/glm-5p3-flash", "label": "GLM 5.3 Flash", "url": "https://api.fireworks.ai/inference/v1",
      "prices": {"input": 0.15, "cached_input": 0.03, "output": 0.50}, "max_tokens": 4096,
-     "note": "Cheap, 12/12 in the benchmark."},
+     "note": "Cheap, 12/12 in the benchmark.", "languages": ["el"]},
     {"id": "accounts/fireworks/models/minimax-m3", "label": "MiniMax M3", "url": "https://api.fireworks.ai/inference/v1",
      "prices": {"input": 0.30, "cached_input": 0.06, "output": 1.20}, "max_tokens": 4096,
-     "note": "10/12 in the benchmark."},
+     "note": "10/12 in the benchmark.", "languages": ["el"]},
     {"id": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b", "label": "Nemotron 3.5 Lightning 30B", "url": "https://api.fireworks.ai/inference/v1",
      "prices": {"input": 0.05, "cached_input": 0.01, "output": 0.20}, "max_tokens": 8192,
      "note": "Cheapest; small model, sometimes runs out of tokens."},
