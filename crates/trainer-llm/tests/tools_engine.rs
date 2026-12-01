@@ -190,13 +190,11 @@ fn move_purpose_finds_what_the_last_move_prevents() {
         .unwrap_or_else(|| panic!("{v:#}"));
     assert_eq!(nb4["status"], "now_loses", "{v:#}");
     assert!(nb4["text"].as_str().unwrap().contains("axb4"), "{v:#}");
-    assert!(
-        v["summary"]
-            .as_str()
-            .unwrap()
-            .contains("prevents 17... Nb4"),
-        "{v:#}"
-    );
+    // The order of the prevented ideas depends on the Stockfish version
+    // (CI's Ubuntu package lists Rc8 first).
+    let summary = v["summary"].as_str().unwrap();
+    let prevents = summary.split("prevents ").nth(1).unwrap_or_default();
+    assert!(prevents.contains("17... Nb4"), "{v:#}");
     // Without a played move and without `move`, the model is told to give one.
     let e: Value = serde_json::from_str(&run(&mut a, &after, "move_purpose", "{}")).unwrap();
     assert!(e["error"].is_string());
