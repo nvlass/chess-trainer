@@ -196,6 +196,7 @@ pub fn serve(
         .route("/api/legal", post(legal))
         .route("/api/analyse", post(analyse))
         .route("/api/coach", post(coach))
+        .route("/api/explain/estimate", post(explain_estimate))
         .route("/api/review", post(review))
         .route("/api/forget", post(forget))
         .route("/api/models", get(models))
@@ -1033,6 +1034,10 @@ struct CoachReq {
     /// For `drift`: the stretch's first and last ply (1-based, in `moves`).
     #[serde(default)]
     stretch: Option<[usize; 2]>,
+    /// Answer in a new conversation that is then dropped ("Explain all"):
+    /// earlier answers are not resent, and the user's conversation is kept.
+    #[serde(default)]
+    fresh: bool,
 }
 
 fn context(r: &CoachReq, start: &Board, moves: &[cozy_chess::Move], board: &Board) -> String {
@@ -1251,9 +1256,14 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
     let ctx = context(&r, &start, &moves, &board);
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::task::spawn_blocking(move || {
-        if let Err(e) = run_coach(
-            &app, &tx, &board, last, &ctx, mode, explain, stretch, &r.text,
-        ) {
+        let job = Job {
+            last,
+            mode,
+            explain,
+            stretch,
+            fresh: r.fresh,
+        };
+        if let Err(e) = run_coach(&app, &tx, &board, &ctx, job, &r.text) {
             send(&tx, "error", json!({ "message": e }));
         }
     });
@@ -1266,35 +1276,52 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
 /// Start position, the path's moves, first and last ply of the stretch.
 type Stretch = (Board, Vec<cozy_chess::Move>, usize, usize);
 
-#[allow(clippy::too_many_arguments)]
+/// What a coach request asks for, besides the question text.
+struct Job {
+    /// The move that led to the position, from the position before it.
+    last: Option<(Board, cozy_chess::Move)>,
+    mode: Option<Mode>,
+    /// "Explain this move" (the last move).
+    explain: bool,
+    stretch: Option<Stretch>,
+    fresh: bool,
+}
+
 fn run_coach(
     app: &App,
     tx: &UnboundedSender<SseEvent>,
     board: &Board,
-    last: Option<(Board, cozy_chess::Move)>,
     ctx: &str,
-    mode: Option<Mode>,
-    explain: bool,
-    stretch: Option<Stretch>,
+    job: Job,
     text: &str,
 ) -> Result<(), String> {
+    let Job {
+        last,
+        mode,
+        explain,
+        stretch,
+        fresh,
+    } = job;
     // "Explain this move" is about the last move of the path.
     let mistake = if explain { last.clone() } else { None };
-    let mut coach = lock(&app.coach);
     let ep = lock(&app.ep).clone();
     let Some(model) = ep.model.clone() else {
         return Err(
             "no model chosen: open Settings (top right) to pick a provider and model".into(),
         );
     };
-    if coach.is_none() {
-        *coach = Some(
-            app.llm
-                .session_for(&ep, &model)
-                .map_err(|e| e.to_string())?,
-        );
-    }
-    let s = coach.as_mut().expect("just set");
+    let new_session = || app.llm.session_for(&ep, &model).map_err(|e| e.to_string());
+    let mut coach = (!fresh).then(|| lock(&app.coach));
+    let mut temp = None;
+    let s: &mut Session = match coach.as_mut() {
+        None => temp.insert(new_session()?),
+        Some(c) => {
+            if c.is_none() {
+                **c = Some(new_session()?);
+            }
+            c.as_mut().expect("just set")
+        }
+    };
     // The engine is locked per use, not for the whole answer, so the engine
     // panel keeps working while the model writes.
     if !app.has_engine() {
@@ -1397,6 +1424,28 @@ fn run_coach(
         }),
     );
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct EstimateReq {
+    items: usize,
+}
+
+/// "Explain all": what `items` explanations cost at most with the current
+/// model (each in a fresh conversation), from its preset prices.
+async fn explain_estimate(State(app): State<Shared>, Json(r): Json<EstimateReq>) -> Json<Value> {
+    let ep = lock(&app.ep).clone();
+    let model = ep.model.clone().unwrap_or_default();
+    let per = modes::EXPLANATION_TOKENS;
+    let per_item = app.llm.prices_for(&ep, &model).map(|p| p.cost(per));
+    Json(json!({
+        "model": model,
+        "items": r.items,
+        "prompt_tokens": per.prompt_tokens * r.items as u64,
+        "completion_tokens": per.completion_tokens * r.items as u64,
+        "per_item_usd": per_item,
+        "total_usd": per_item.map(|c| c * r.items as f64),
+    }))
 }
 
 async fn forget(State(app): State<Shared>, Json(_): Json<Value>) -> Json<Value> {

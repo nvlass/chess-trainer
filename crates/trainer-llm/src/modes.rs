@@ -213,6 +213,17 @@ pub fn mistake_message(context: &str, b: &MistakeBundle, user_text: &str) -> Str
     m
 }
 
+/// Tokens of one explanation (a marked move or a stretch) in a fresh
+/// conversation, for "Explain all"'s estimate: a little above the largest
+/// bench averages (glm-5p3-flash stretches: 3.5k prompt + 1.8k completion;
+/// mistakes on four models: 3.1–3.8k + 0.5–1.7k).
+pub const EXPLANATION_TOKENS: crate::provider::Usage = crate::provider::Usage {
+    prompt_tokens: 4000,
+    completion_tokens: 1800,
+    cached_prompt_tokens: 0,
+    reasoning_tokens: 0,
+};
+
 /// "Explain this stretch": several moves of one side that each lost little
 /// but together gave a lot away (`trainer_core::drift`).
 pub fn drift_instructions(r: &trainer_core::drift::DriftReport) -> String {

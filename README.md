@@ -179,6 +179,14 @@ or a positional / longer-term difference — with the lines that show it;
 the coach then explains those facts and the better move. The answer is
 saved on the move (💬).
 
+**Explain all** (in the Moves panel, after a review) explains every `?` and
+`??` and every stretch of slow drift that has no explanation yet, one after
+another. It first names them and shows the most it can cost with the
+current model (from the model's prices); each answer runs in a fresh
+conversation, so earlier answers are not resent, and is saved on its move.
+It shows progress and can be cancelled. With a cheap model, an explanation
+costs about $0.001.
+
 **Library.** *Save* keeps the game in your library — a folder of PGN files
 in your user data folder (macOS: `~/Library/Application
 Support/chess-trainer/library/`; sub-folders are folders in the library,
@@ -296,7 +304,7 @@ Next (0.2.0):
       large although no single move is marked, compare the moves played with
       the engine's plan, and explain the difference ("you were pursuing X,
       the engine wanted Y, because Z")
-- [ ] Explain all: explain every marked move of a reviewed game, with a cost
+- [x] Explain all: explain every marked move of a reviewed game, with a cost
       estimate first, progress and cancel; optional "key moments" summary
 
 Later:

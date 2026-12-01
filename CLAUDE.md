@@ -396,9 +396,17 @@ stream only the final explanation.
 3. Done: Window coach mode + page: bracket on the eval graph, "Explain this
    stretch" button, answer saved as a note on the window's first move;
    bench cases.
-4. "Explain all" (4): cost estimate from preset prices and the bench's
-   tokens per mistake case, confirm, progress + cancel; then the optional
-   key-moments summary.
+4. Done: "Explain all" (4): every ? / ?? and stretch without an
+   explanation (a note, or a loaded comment "Coach (…), mistake:" /
+   "drift:"), in game order; `/api/explain/estimate` = items ×
+   `modes::EXPLANATION_TOKENS` (4000 + 1800, just above the bench's
+   largest averages) at preset prices, shown as "at most"; confirm, then
+   one coach request each with `fresh: true` (a dropped session: nothing
+   resent, the user's conversation untouched; costs still go into the
+   session total); progress + cancel. Measured: ~$0.001 per item on
+   deepseek. Known limit: cancel stops the page, but the answer in flight
+   still finishes on the server (billed, not saved). Still open: the
+   optional key-moments summary.
 5. Token reductions from (8) if the bench shows "explain all" is costly.
 Release as v0.2.0 (rc first).
 
