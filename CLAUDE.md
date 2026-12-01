@@ -365,7 +365,9 @@ stream only the final explanation.
      the presets to decide which ones get "el".
    - Glossary for consistent Greek chess terms in the instruction (from
      the user): pin = κάρφωμα, fork = διπλή επίθεση (casually πηρούνι),
-     exchange of pieces / trade = ανταλλαγή. Have a Greek player check the
+     exchange of pieces / trade = ανταλλαγή, giving up / winning the
+     exchange (rook for a minor piece) = δίνει / κερδίζει τη διαφορά
+     (διαφορά υλικού). Have a Greek player check the
      UI strings and a few answers.
 1. Bench cases per mistake kind for `review --explain` facts (1), and
    `mistake` mode in `study`.
