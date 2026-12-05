@@ -102,6 +102,7 @@ pub fn check(case: &Case, board: &Board, answer: &str, grounding: &str, truncate
     let has = |s: &String| lower.contains(&s.to_lowercase());
     let mut known: BTreeSet<String> = san_tokens(grounding).into_iter().collect();
     known.extend(san_tokens(&case.text));
+    known.extend(pieces_named(grounding));
     for mv in notation::legal_moves(board) {
         known.insert(normalize(&notation::san(board, mv)));
     }
@@ -119,6 +120,33 @@ pub fn check(case: &Case, board: &Board, answer: &str, grounding: &str, truncate
         wrong_language: !written_in(answer, case.lang.unwrap_or_default()),
         missing_tools: Vec::new(),
     }
+}
+
+/// "queen e7" in the given text grounds "Qe7": the tools name pieces by
+/// square in positions along a line ("takes d7 away from the Black queen
+/// e7"), and models shorten that to the letter.
+fn pieces_named(text: &str) -> Vec<String> {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    words
+        .windows(2)
+        .filter_map(|w| {
+            let letter = match w[0].as_str() {
+                "king" => 'K',
+                "queen" => 'Q',
+                "rook" => 'R',
+                "bishop" => 'B',
+                "knight" => 'N',
+                _ => return None,
+            };
+            let sq = w[1].as_bytes();
+            (sq.len() == 2 && (b'a'..=b'h').contains(&sq[0]) && (b'1'..=b'8').contains(&sq[1]))
+                .then(|| format!("{letter}{}", w[1]))
+        })
+        .collect()
 }
 
 fn normalize(san: &str) -> String {
@@ -291,6 +319,16 @@ mod tests {
         assert_eq!(
             san_tokens(t),
             vec!["Rxd7", "Qe6", "Qxe6", "fxe6", "O-O", "Nbd2", "R1e1", "e8=Q", "exd5"]
+        );
+    }
+
+    #[test]
+    fn a_piece_named_by_square_in_the_tools_is_grounded() {
+        assert_eq!(
+            pieces_named(
+                "takes d7 away from the Black bishop c8, knight f8 and queen e7 (no ...Qd7)"
+            ),
+            ["Bc8", "Nf8", "Qe7"]
         );
     }
 

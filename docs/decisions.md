@@ -61,7 +61,8 @@ rate and cost; answers using positional ideas 2 → 8 of 13 on deepseek.
 
 **Decision.** A token `Xsq` counts as grounded when a piece of type X
 stands on sq: no piece moves to its own square, so it can only name the
-piece.
+piece. Also (2026-12-06) when the tool output names that piece by square
+("queen e7"): `candidate_plans` describes positions along a line.
 
 **Evidence.** 3 false failures in the D2 runs (Qb3, Nd7, Rd1); test in
 `bench.rs`.
@@ -217,6 +218,16 @@ looking at the output by hand.
 - Each line carries the eval of its last fresh search: one line "won a
   knight for a pawn" and was still +0.01, so the material was not the
   point.
+
+- Each shared move says what it does, statically (`roles`): squares
+  taken from enemy pieces with the moves ruled out, room made for a later
+  move, later moves supported, enemy major pieces lined up with. Tried
+  first: `move_purpose` on the 3 most common moves. In the QGD it found
+  nothing to prevent for h3, Re1, a3 (Black's free-move ideas were all
+  within 0.3 pawns) and added ~25 s. Without a reason in the facts, a
+  model wrote its own ("a3 stops ...Nb4/...Bb4"); with the roles all four
+  bench answers used the tool's ("h3 takes g4 from the f6 knight and c8
+  bishop").
 
 **Evidence.** By hand on two positions only; `tests/engine.rs`
 `candidate_plans_rebuild_lines_and_find_shared_goals` checks the

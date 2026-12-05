@@ -113,7 +113,9 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     per line: goals = trades (like-for-like, then `exchange_text`) + profile
     facts gained/lost, moves of each side as piece + target square, eval
     eight plies in. `shared_goals` / `shared_moves` / opponent's = in 2+
-    lines; ideas = lines grouped by goals ∪ moves (Jaccard >= 0.3). The
+    lines; each shared move gets `roles` (static: squares taken from enemy
+    pieces + the moves ruled out in SAN, room made, later moves supported,
+    lines up with enemy major pieces) where it first appears; ideas = lines grouped by goals ∪ moves (Jaccard >= 0.3). The
     other side gets a free move (null move; `NoFreeMove` in check). LLM
     tool `candidate_plans` (~35 s on one thread, not in any bundle);
     CLI `plans`.

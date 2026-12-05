@@ -18,7 +18,10 @@ use crate::mistakes::exchange_text;
 use crate::notation;
 use crate::plan::{move_key, MoveKey};
 use crate::profile;
-use cozy_chess::{Board, Color, Move};
+use cozy_chess::{
+    get_between_rays, get_bishop_moves, get_king_moves, get_knight_moves, get_pawn_attacks,
+    get_rook_moves, BitBoard, Board, Color, Move, Piece, Square,
+};
 use serde::Serialize;
 
 /// D4: shallower searches change their line after 2–3 plies.
@@ -62,6 +65,8 @@ pub struct CandidateLine {
     /// goes to e1"), so `Rfe1` and `Rae1` count as the same move.
     pub side_plays: Vec<String>,
     pub opponent_plays: Vec<String>,
+    #[serde(skip)]
+    pub moves: Vec<Move>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -69,6 +74,11 @@ pub struct SharedGoal {
     pub goal: String,
     /// First moves of the lines that reach it.
     pub lines: Vec<String>,
+    /// For the side's moves: what the move does where it first appears in
+    /// the first of these lines (squares taken, room made, later moves
+    /// supported; see `roles`). None when none of these applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
 }
 
 /// Lines whose goals mostly overlap: one way of playing the position.
@@ -103,6 +113,9 @@ pub struct CandidatePlans {
     /// Goals of a single line: move-order detail, not a plan.
     pub single_line_goals: Vec<SharedGoal>,
     pub facts: Vec<String>,
+    /// Where the lines start (after the free move, if any).
+    #[serde(skip)]
+    pub start: Option<Board>,
 }
 
 impl Analyzer {
@@ -118,7 +131,41 @@ impl Analyzer {
         let saved = std::mem::replace(&mut self.limit, limit);
         let r = self.candidate_plans_inner(board, side, limit);
         self.limit = saved;
-        r
+        let mut p = r?;
+        if p.forced_mate.is_none() {
+            Self::add_roles(&mut p);
+            p.facts = facts(&p);
+        }
+        Ok(p)
+    }
+
+    fn add_roles(p: &mut CandidatePlans) {
+        let Some(start) = p.start.clone() else {
+            return;
+        };
+        for g in p.shared_moves.iter_mut() {
+            let Some(line) = g
+                .lines
+                .first()
+                .and_then(|f| p.lines.iter().find(|l| &l.first_move == f))
+            else {
+                continue;
+            };
+            let Some(i) = find_play(&start, &line.moves, &g.goal) else {
+                continue;
+            };
+            let r = roles(&start, &line.moves, i);
+            if r.is_empty() {
+                continue;
+            }
+            let before = after(&start, &line.moves[..i]);
+            g.purpose = Some(format!(
+                "{} (in the {} line) {}",
+                notation::format_line(&before, &line.moves[i..=i]),
+                line.first_move,
+                join(&r)
+            ));
+        }
     }
 
     fn candidate_plans_inner(
@@ -157,6 +204,7 @@ impl Analyzer {
             ideas: Vec::new(),
             single_line_goals: Vec::new(),
             facts: Vec::new(),
+            start: Some(start.clone()),
         };
         if let Score::Mate(n) = best {
             if n > 0 {
@@ -194,6 +242,7 @@ impl Analyzer {
                 goals: goals.clone(),
                 side_plays: plays(&start, &moves, side),
                 opponent_plays: plays(&start, &moves, !side),
+                moves: moves.clone(),
             });
             goal_sets.push(goals);
         }
@@ -241,7 +290,6 @@ impl Analyzer {
                 }
             })
             .collect();
-        out.facts = facts(&out);
         Ok(out)
     }
 
@@ -291,41 +339,228 @@ impl Analyzer {
     }
 }
 
-/// `who`'s moves in a line as piece + target square, each once, in order.
+/// A move as piece + target square: "a White rook goes to e1 (Re1)".
+fn play_phrase(b: &Board, m: Move) -> String {
+    let s = notation::side_name(b.side_to_move());
+    let san = notation::san(b, m);
+    let takes = san.contains('x');
+    match move_key(&san) {
+        Some(MoveKey::Castle { long }) => {
+            format!(
+                "{s} castles {}",
+                if long { "queenside" } else { "kingside" }
+            )
+        }
+        Some(MoveKey::To { piece: 'P', to }) if takes => format!("a {s} pawn takes on {to}"),
+        Some(MoveKey::To { piece: 'P', to }) => format!("{s} plays {to}"),
+        // The short form too ("Re1" for Rfe1 or Rae1): models write it
+        // anyway, and then it is grounded.
+        Some(MoveKey::To { piece, to }) => format!(
+            "a {s} {} {} {to} ({piece}{}{to})",
+            piece_word(&piece.to_string()),
+            if takes { "takes on" } else { "goes to" },
+            if takes { "x" } else { "" }
+        ),
+        None => san,
+    }
+}
+
+/// `who`'s moves in a line as [`play_phrase`]s, each once, in order.
 fn plays(start: &Board, moves: &[Move], who: Color) -> Vec<String> {
-    let s = notation::side_name(who);
     let mut b = start.clone();
     let mut out: Vec<String> = Vec::new();
     for &m in moves {
         if b.side_to_move() == who {
-            let san = notation::san(&b, m);
-            let takes = san.contains('x');
-            let text = match move_key(&san) {
-                Some(MoveKey::Castle { long }) => {
-                    format!(
-                        "{s} castles {}",
-                        if long { "queenside" } else { "kingside" }
-                    )
-                }
-                Some(MoveKey::To { piece: 'P', to }) if takes => {
-                    format!("a {s} pawn takes on {to}")
-                }
-                Some(MoveKey::To { piece: 'P', to }) => format!("{s} plays {to}"),
-                // The short form too ("Re1" for Rfe1 or Rae1): models write
-                // it anyway, and then it is grounded.
-                Some(MoveKey::To { piece, to }) => format!(
-                    "a {s} {} {} {to} ({piece}{}{to})",
-                    piece_word(&piece.to_string()),
-                    if takes { "takes on" } else { "goes to" },
-                    if takes { "x" } else { "" }
-                ),
-                None => san,
-            };
+            let text = play_phrase(&b, m);
             if !out.contains(&text) {
                 out.push(text);
             }
         }
         b.play(m);
+    }
+    out
+}
+
+/// Index of the first move in a line whose [`play_phrase`] is `phrase`.
+fn find_play(start: &Board, moves: &[Move], phrase: &str) -> Option<usize> {
+    let mut b = start.clone();
+    for (i, &m) in moves.iter().enumerate() {
+        if play_phrase(&b, m) == phrase {
+            return Some(i);
+        }
+        b.play(m);
+    }
+    None
+}
+
+/// Squares a piece of `side` on `sq` attacks.
+fn attacks_from(b: &Board, sq: Square, piece: Piece, side: Color) -> BitBoard {
+    let occ = b.occupied();
+    match piece {
+        Piece::Pawn => get_pawn_attacks(sq, side),
+        Piece::Knight => get_knight_moves(sq),
+        Piece::Bishop => get_bishop_moves(sq, occ),
+        Piece::Rook => get_rook_moves(sq, occ),
+        Piece::Queen => get_bishop_moves(sq, occ) | get_rook_moves(sq, occ),
+        Piece::King => get_king_moves(sq),
+    }
+}
+
+/// What move `idx` of a line does, in literal terms (no engine):
+/// - takes squares: empty squares it newly covers that an enemy knight,
+///   bishop, rook or queen could have moved to;
+/// - makes room: a later own move lands on or passes the square it left;
+/// - supports: a later own move goes to a square this piece then defends;
+/// - lines up: a rook, bishop or queen now on the same file, rank or
+///   diagonal as an enemy queen, rook or king (pieces in between allowed).
+///
+/// Captures get no "takes squares": the capture is the point, and it is
+/// reported as a trade.
+///
+/// From the QGD bench: "what does it prevent" (free-move ideas) found
+/// nothing for h3, Re1, a3, since no Black idea was worth even 0.3 pawns;
+/// the point of such moves is squares and preparation.
+fn roles(start: &Board, moves: &[Move], idx: usize) -> Vec<String> {
+    let before = after(start, &moves[..idx]);
+    let mv = moves[idx];
+    let side = before.side_to_move();
+    let Some(piece) = before.piece_on(mv.from) else {
+        return Vec::new();
+    };
+    if piece == Piece::King && before.color_on(mv.to) == Some(side) {
+        return Vec::new(); // castling
+    }
+    let mut now = before.clone();
+    now.play(mv);
+    let mut out = Vec::new();
+
+    let capture = before.color_on(mv.to) == Some(!side);
+    let mut taken: Vec<String> = Vec::new();
+    let mut taken_squares: Vec<String> = Vec::new();
+    // The moves it rules out, in SAN: models write "no ...Bg4" anyway.
+    let mut ruled_out: Vec<String> = Vec::new();
+    if let Some(passed) = before.null_move().filter(|_| !capture) {
+        let moved = now.piece_on(mv.to).unwrap_or(piece);
+        for sq in attacks_from(&now, mv.to, moved, side) {
+            if now.piece_on(sq).is_some()
+                || !features::attackers(&before, sq, side, before.occupied()).is_empty()
+            {
+                continue;
+            }
+            let who: Vec<String> = notation::legal_moves(&passed)
+                .into_iter()
+                .filter(|m| m.to == sq)
+                .filter_map(|m| {
+                    let p = passed.piece_on(m.from)?;
+                    if matches!(p, Piece::Pawn | Piece::King) {
+                        return None;
+                    }
+                    let san = format!("...{}", notation::san(&passed, m));
+                    if !ruled_out.contains(&san) {
+                        ruled_out.push(san);
+                    }
+                    Some(format!("{} {}", notation::piece_name(p), m.from))
+                })
+                .collect();
+            if !who.is_empty() {
+                taken_squares.push(sq.to_string());
+                for w in who {
+                    if !taken.contains(&w) {
+                        taken.push(w);
+                    }
+                }
+            }
+        }
+    }
+    if !taken.is_empty() {
+        out.push(format!(
+            "takes {} away from the {} {} (no {})",
+            join(&taken_squares),
+            notation::side_name(!side),
+            join(&taken),
+            ruled_out.join(", ")
+        ));
+    }
+
+    let moved = now.piece_on(mv.to).unwrap_or(piece);
+    let empty = BitBoard::EMPTY;
+    let rays = match moved {
+        Piece::Rook => get_rook_moves(mv.to, empty),
+        Piece::Bishop => get_bishop_moves(mv.to, empty),
+        Piece::Queen => get_rook_moves(mv.to, empty) | get_bishop_moves(mv.to, empty),
+        _ => empty,
+    };
+    let targets = rays
+        & (now.colored_pieces(!side, Piece::Queen)
+            | now.colored_pieces(!side, Piece::Rook)
+            | now.colored_pieces(!side, Piece::King));
+    let faced: Vec<String> = targets
+        .into_iter()
+        .filter(|&t| {
+            // Before the move it was not already lined up from mv.from.
+            !(get_between_rays(mv.from, t).has(mv.to) || get_between_rays(mv.to, t).has(mv.from))
+        })
+        .filter_map(|t| {
+            let p = now.piece_on(t)?;
+            let line = if t.file() == mv.to.file() {
+                format!("the {}-file", t.file())
+            } else if t.rank() == mv.to.rank() {
+                "the same rank".to_string()
+            } else {
+                "the same diagonal".to_string()
+            };
+            Some(format!(
+                "the {} {} {t} on {line}",
+                notation::side_name(!side),
+                notation::piece_name(p)
+            ))
+        })
+        .collect();
+    if !faced.is_empty() {
+        out.push(format!("lines up with {}", join(&faced)));
+    }
+
+    // Later own moves in the same line.
+    let mut b = now.clone();
+    let mut at = Some(mv.to);
+    let mut room = None;
+    let mut supports = Vec::new();
+    for &m in &moves[idx + 1..] {
+        let mover = b.side_to_move();
+        let numbered = notation::format_line(&b, &[m]);
+        let mut next = b.clone();
+        next.play(m);
+        if mover == side && Some(m.from) != at {
+            let slider = matches!(
+                b.piece_on(m.from),
+                Some(Piece::Bishop | Piece::Rook | Piece::Queen)
+            );
+            if room.is_none()
+                && (m.to == mv.from || (slider && get_between_rays(m.from, m.to).has(mv.from)))
+            {
+                room = Some(numbered.clone());
+            }
+            if let Some(sq) = at {
+                if supports.len() < 2
+                    && next.color_on(sq) == Some(side)
+                    && features::attackers(&next, m.to, side, next.occupied()).has(sq)
+                {
+                    supports.push(numbered);
+                }
+            }
+        }
+        if mover == side && Some(m.from) == at {
+            at = Some(m.to);
+        } else if mover != side && Some(m.to) == at {
+            at = None; // taken
+        }
+        b = next;
+    }
+    if let Some(r) = room {
+        out.push(format!("makes room for {r}"));
+    }
+    if !supports.is_empty() {
+        out.push(format!("supports {}", join(&supports)));
     }
     out
 }
@@ -554,6 +789,7 @@ fn recurring(sets: &[Vec<String>], names: &[String]) -> (Vec<SharedGoal>, Vec<Sh
         .map(|g| SharedGoal {
             goal: g.to_string(),
             lines: by_goal[g].clone(),
+            purpose: None,
         })
         .collect();
     // Stable: equally common goals keep the order of the first line.
@@ -671,6 +907,17 @@ fn facts(p: &CandidatePlans) -> Vec<String> {
             join(&counted(&p.shared_moves))
         ));
     }
+    let why: Vec<String> = p
+        .shared_moves
+        .iter()
+        .filter_map(|g| g.purpose.clone())
+        .collect();
+    if !why.is_empty() {
+        out.push(format!(
+            "What these moves do (where each first appears; nothing else is known about why): {}.",
+            why.join("; ")
+        ));
+    }
     if !p.opponent_shared_moves.is_empty() {
         out.push(format!(
             "The opponent's replies in several lines: {}.",
@@ -767,6 +1014,28 @@ mod tests {
         assert_eq!(group(&sets), vec![vec![0], vec![1], vec![2]]);
         let sets = vec![s(&["A", "B"]), s(&["A", "B", "C"]), s(&["D"])];
         assert_eq!(group(&sets), vec![vec![0, 1], vec![2]]);
+    }
+
+    #[test]
+    fn what_a_quiet_move_does() {
+        // QGD Exchange after 10...Nf8.
+        let start = b("r1bqrnk1/pp2bppp/2p2n2/3p2B1/3P4/2NBPN2/PPQ2PPP/R4RK1 w - - 8 11");
+        let line = |san: &str| notation::parse_line(&start, san).unwrap().0;
+        assert_eq!(
+            roles(&start, &line("h3"), 0),
+            ["takes g4 away from the Black knight f6 and bishop c8 (no ...Ng4, ...Bg4)"]
+        );
+        assert_eq!(
+            roles(&start, &line("Rfe1"), 0),
+            ["lines up with the Black rook e8 on the e-file"]
+        );
+        // 11. h3 a5 12. Bf4 Ne4 13. Bh2: h3 made room for the bishop.
+        let r = roles(&start, &line("h3 a5 Bf4 Ne4 Bh2"), 0);
+        assert!(r.contains(&"makes room for 13. Bh2".to_string()), "{r:?}");
+        // A capture is a trade, not "takes squares away".
+        assert!(roles(&start, &line("Bxf6"), 0)
+            .iter()
+            .all(|x| !x.starts_with("takes")));
     }
 
     #[test]

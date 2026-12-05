@@ -283,3 +283,26 @@ were given. Each move now carries its short form ("a White rook goes to e1
 named the opponent's plan from `opponent_shared_moves`. Most of the time
 is the tool (~35 s at depth 20); deepseek also called up to 16 other tools
 (test_line on its own ideas).
+
+Then (same day) each shared move got **what it does**, from `plans.rs`
+`roles` (static, no engine): squares it takes away from enemy pieces,
+with the moves it rules out ("h3 takes g4 away from the Black knight f6
+and bishop c8 (no ...Ng4, ...Bg4)"), the room it makes for a later move,
+later moves it supports, enemy major pieces it lines up with. Asking
+`move_purpose` ("what does it prevent") first found nothing for h3, Re1,
+a3 here (no Black idea was worth even 0.3 pawns) and added ~25 s; the
+static roles cost nothing. The checker also grounds a piece named by its
+square anywhere in the tool output ("queen e7" → `Qe7`), not only in the
+current position (D3).
+([results](results/2026-12-06-fireworks-plans-roles.jsonl)):
+
+| Model | Passed | Cost (2 cases) | Tool calls |
+|---|---|---|---|
+| deepseek-v4p1-flash | 2/2 | $0.010 | 5, 7 |
+| glm-5p3-flash | 1/2 → 2/2* | $0.005 | 2, 3 |
+
+\* The failure was `Qe7` for the queen on e7 in the tool's own words; a
+rerun with the checker fix passed. All four answers gave h3's reason from
+the tool ("takes g4 from the f6 knight and c8 bishop") instead of their
+own, and deepseek stopped testing its own ideas with `test_line` (7
+calls instead of 16).
