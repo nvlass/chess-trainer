@@ -311,10 +311,13 @@ fn plays(start: &Board, moves: &[Move], who: Color) -> Vec<String> {
                     format!("a {s} pawn takes on {to}")
                 }
                 Some(MoveKey::To { piece: 'P', to }) => format!("{s} plays {to}"),
+                // The short form too ("Re1" for Rfe1 or Rae1): models write
+                // it anyway, and then it is grounded.
                 Some(MoveKey::To { piece, to }) => format!(
-                    "a {s} {} {} {to}",
+                    "a {s} {} {} {to} ({piece}{}{to})",
                     piece_word(&piece.to_string()),
-                    if takes { "takes on" } else { "goes to" }
+                    if takes { "takes on" } else { "goes to" },
+                    if takes { "x" } else { "" }
                 ),
                 None => san,
             };

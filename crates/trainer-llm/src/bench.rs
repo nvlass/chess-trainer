@@ -40,6 +40,10 @@ pub struct Case {
     /// Case-insensitive substrings the answer must not contain.
     #[serde(default)]
     pub forbid: Vec<String>,
+    /// Tools the model must call (e.g. `candidate_plans`): the expected
+    /// words alone could come from the bundle or a guess.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
     /// Why the case exists; not shown to the model.
     #[serde(default)]
     pub note: String,
@@ -58,6 +62,9 @@ pub struct Checks {
     /// The case asked for another language and the answer is not in it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrong_language: bool,
+    /// Tools the case requires that the model did not call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_tools: Vec<String>,
 }
 
 impl Checks {
@@ -68,6 +75,17 @@ impl Checks {
             && self.pronouns.is_empty()
             && !self.truncated
             && !self.wrong_language
+            && self.missing_tools.is_empty()
+    }
+
+    /// Record the case's required tools that are not among `called`.
+    pub fn require_tools(&mut self, case: &Case, called: &[&str]) {
+        self.missing_tools = case
+            .tools
+            .iter()
+            .filter(|t| !called.contains(&t.as_str()))
+            .cloned()
+            .collect();
     }
 }
 
@@ -99,6 +117,7 @@ pub fn check(case: &Case, board: &Board, answer: &str, grounding: &str, truncate
         pronouns: pronouns(answer),
         truncated,
         wrong_language: !written_in(answer, case.lang.unwrap_or_default()),
+        missing_tools: Vec::new(),
     }
 }
 
@@ -252,6 +271,7 @@ mod tests {
             last_move: None,
             moves: None,
             items: Vec::new(),
+            tools: Vec::new(),
         };
         let c = check(
             &case,
@@ -275,6 +295,20 @@ mod tests {
     }
 
     #[test]
+    fn a_required_tool_must_be_called() {
+        let case: Case = serde_json::from_str(
+            r#"{"id":"x","fen":"startpos","mode":"ask","tools":["candidate_plans"]}"#,
+        )
+        .unwrap();
+        let mut c = Checks::default();
+        c.require_tools(&case, &["engine_lines"]);
+        assert_eq!(c.missing_tools, ["candidate_plans"]);
+        assert!(!c.pass());
+        c.require_tools(&case, &["engine_lines", "candidate_plans"]);
+        assert!(c.pass());
+    }
+
+    #[test]
     fn checks_flag_invented_moves_pronouns_and_words() {
         // Scholar's setup, Black to move: 3...Nf6?? allows Qxf7#.
         let b: Board = "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"
@@ -293,6 +327,7 @@ mod tests {
             last_move: None,
             moves: None,
             items: Vec::new(),
+            tools: Vec::new(),
         };
         let grounding = r#"{"continuation":"4. Qxf7#"}"#;
         let answer = "After Nf6 he plays Qxf7# — mate. Better is g6, then Bb5 and Qd4. \

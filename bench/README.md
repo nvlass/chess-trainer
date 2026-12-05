@@ -31,7 +31,9 @@ A case passes when the answer:
   position nor present in anything the model was given (bundle, tool
   results, the user's words) — i.e. an invented move;
 - uses no gendered pronouns for the sides;
-- was not cut off at the token limit.
+- was not cut off at the token limit;
+- came after calling every tool in the case's `tools` (e.g.
+  `candidate_plans`), when the case lists any.
 
 The checks are deliberately literal; read the answers in `--out` too.
 
@@ -257,3 +259,27 @@ is its own inference. In Greek, glm first left "outpost" and "d-file" in
 English; with the new glossary terms both models passed 6/6
 ([greek](results/2026-12-05-fireworks-profile-greek.jsonl)) and used
 φυλάκιο, ανοιχτή στήλη, υποψήφιο ελεύθερο πιόνι.
+
+### Plans from several engine lines (0.3.0 step 2)
+
+Two `ask` cases on a Queen's Gambit Declined Exchange position (after
+10...Nf8) that must call `candidate_plans` (new `tools` field: the case
+fails if the model did not call it). White's plan: the good lines share h3
+and a rook to e1 (4 of 5). Black's plan: White's recurring replies are the
+minority attack (b4, Rc1, a3) and Ne5. 2026-12-06
+([results](results/2026-12-06-fireworks-plans.jsonl)):
+
+| Model | Passed | Cost (2 cases) | Tool calls | Time |
+|---|---|---|---|---|
+| deepseek-v4p1-flash | 1/2 | $0.016 | 7, 16 | 65 s each |
+| glm-5p3-flash | 2/2 | $0.004 | 2, 3 | 46 s each |
+
+The first run failed 3 of 4 on moves the models shortened from the tool's
+words: "a White rook goes to c1" became `Rc1`, which was in nothing they
+were given. Each move now carries its short form ("a White rook goes to e1
+(Re1)"). The remaining failure is the model's own chess: deepseek wrote
+"a3 stops ...Nb4/...Bb4", a reason no tool gave. Both models used the
+"good lines share" wording, gave the shared moves with their counts, and
+named the opponent's plan from `opponent_shared_moves`. Most of the time
+is the tool (~35 s at depth 20); deepseek also called up to 16 other tools
+(test_line on its own ideas).

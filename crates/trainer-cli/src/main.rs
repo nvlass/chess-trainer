@@ -1193,7 +1193,12 @@ fn bench(
             Err(e) => (String::new(), Some(e.to_string())),
         };
         let truncated = s.last_finish_reason.as_deref() == Some("length");
-        let checks = trainer_llm::bench::check(case, &board, &answer, &grounding, truncated);
+        let mut checks = trainer_llm::bench::check(case, &board, &answer, &grounding, truncated);
+        let called: Vec<&str> = tool_calls
+            .iter()
+            .filter_map(|c| c["name"].as_str())
+            .collect();
+        checks.require_tools(case, &called);
         let ok = error.is_none() && checks.pass();
         passed += ok as usize;
         println!(
@@ -1243,6 +1248,9 @@ fn bench_problems(c: &trainer_llm::bench::Checks, error: Option<&str>) -> String
     }
     if !c.pronouns.is_empty() {
         p.push(format!("pronouns {:?}", c.pronouns));
+    }
+    if !c.missing_tools.is_empty() {
+        p.push(format!("did not call {:?}", c.missing_tools));
     }
     if c.truncated {
         p.push("cut off".into());
