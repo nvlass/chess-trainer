@@ -53,6 +53,20 @@ main {
   max-width: 1400px; margin: 0 auto;
 }
 @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+/* Layout "coach" (default): engine and moves under the board, the coach
+   beside it and in view while scrolling. On a narrow screen: board, coach,
+   engine, moves. "classic": engine, moves, coach beside the board. */
+body[data-layout="coach"] .side { position: sticky; top: 16px; align-self: start; }
+body[data-layout="coach"] #colLeft { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+body[data-layout="coach"] #log { max-height: max(300px, calc(100vh - 330px)); }
+@media (max-width: 860px) {
+  body[data-layout="coach"] #colLeft, body[data-layout="coach"] .side { display: contents; }
+  body[data-layout="coach"] #panelBoard { order: 1; }
+  body[data-layout="coach"] #panelCoach { order: 2; }
+  body[data-layout="coach"] #panelEngine { order: 3; }
+  body[data-layout="coach"] #panelMoves { order: 4; }
+  body[data-layout="coach"] #log { max-height: 60vh; }
+}
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
 .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; display: flex; gap: 8px; align-items: center; }
 .panel h2 .grow { flex: 1; }
@@ -195,8 +209,8 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
 </header>
 
 <main>
-  <section>
-    <div class="panel">
+  <section id="colLeft">
+    <div class="panel" id="panelBoard">
       <div id="board"></div>
       <div class="nav">
         <button id="first" title="Start (Home)">⏮</button>
@@ -211,8 +225,8 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
     </div>
   </section>
 
-  <section class="side">
-    <div class="panel">
+  <section class="side" id="colRight">
+    <div class="panel" id="panelEngine">
       <h2>Engine <span class="grow"></span>
         <label class="hint"><input type="checkbox" id="autoEngine" checked> auto</label>
         <button id="btnAnalyse">Analyse</button>
@@ -232,7 +246,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
       <div id="lines"><span class="hint">Drag pieces to try moves; the engine follows.</span></div>
     </div>
 
-    <div class="panel">
+    <div class="panel" id="panelMoves">
       <h2>Moves <span class="grow"></span><span class="hint" id="reviewStatus"></span>
         <button id="btnSummary" hidden title="The coach sums up the game's key moments from the explanations saved so far (it adds nothing new); saved at the start of the game">Key moments</button>
         <button id="btnExplainAll" hidden title="The coach explains every ? and ?? and every stretch of slow drift that has no explanation yet, one after another; each answer is saved on its move">Explain all</button>
@@ -241,7 +255,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
       <div id="moves"><span class="hint">No moves yet.</span></div>
     </div>
 
-    <div class="panel">
+    <div class="panel" id="panelCoach">
       <h2>Coach <span class="grow"></span><span class="hint" id="spent"></span><button id="btnForget" title="Start a new conversation">Forget</button></h2>
       <div class="modelrow">
         <select id="modelSel" title="Model for the next question; the conversation is kept"></select>
@@ -335,6 +349,12 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
 
 <dialog id="settingsDlg" class="settings">
   <form method="dialog" id="settingsForm">
+    <label for="setLayout">Page layout</label>
+    <select id="setLayout">
+      <option value="coach">Coach beside the board</option>
+      <option value="classic">Engine and moves beside the board (classic)</option>
+    </select>
+    <div class="hint">Applies at once.</div>
     <p><b>Coach settings</b></p>
     <label for="setProv">Provider</label>
     <select id="setProv"></select>
@@ -1651,8 +1671,25 @@ $("langSel").onchange = async e => {
   try { await api("/api/language", {language: LANG}) } catch (err) { alertMsg(t(err.message)) }
 }
 
+// --- layout ------------------------------------------------------------------
+// The saved choice comes from /api/info; localStorage only avoids a jump on load.
+function applyLayout(name) {
+  if (name !== "classic") name = "coach"
+  document.body.dataset.layout = name
+  $("setLayout").value = name
+  if (name === "coach") $("colLeft").append($("panelEngine"), $("panelMoves"))
+  else $("colRight").prepend($("panelEngine"), $("panelMoves"))
+  try { localStorage.setItem("layout", name) } catch {}
+}
+try { applyLayout(localStorage.getItem("layout") || "coach") } catch { applyLayout("coach") }
+$("setLayout").onchange = async e => {
+  applyLayout(e.target.value)
+  try { await api("/api/layout", {layout: e.target.value}) } catch (err) { alertMsg(t(err.message)) }
+}
+
 api("/api/info").then(i => {
   S.os = i.os; renderSfHint()
+  if (i.layout) applyLayout(i.layout)
   if (i.language && i.language !== LANG) setLang(i.language)
   showEngine(i.engine)
   showSpent(i.spent_usd, i.spent_incomplete)

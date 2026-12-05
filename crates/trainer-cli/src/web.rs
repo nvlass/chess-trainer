@@ -204,6 +204,7 @@ pub fn serve(
         .route("/api/models/update", post(update_models))
         .route("/api/settings", get(get_settings).post(save_settings))
         .route("/api/language", post(set_language))
+        .route("/api/layout", post(set_layout))
         .route("/api/settings/test", post(test_settings))
         .route("/api/settings/detect", get(detect))
         .route("/api/engine/offer", get(engine_offer))
@@ -290,7 +291,27 @@ async fn info(State(app): State<Shared>) -> Json<Value> {
         "spent_incomplete": unpriced,
         "language": *lock(&app.lang),
         "languages": Lang::ALL,
+        "layout": settings::load().layout.unwrap_or_else(|| settings::LAYOUTS[0].into()),
     }))
+}
+
+#[derive(Deserialize)]
+struct LayoutReq {
+    layout: String,
+}
+
+/// The page layout chosen in Settings; applied by the page at once.
+async fn set_layout(Json(r): Json<LayoutReq>) -> Response {
+    blocking_json(move || {
+        if !settings::LAYOUTS.contains(&r.layout.as_str()) {
+            return Err(format!("unknown layout '{}'", r.layout));
+        }
+        let mut saved = settings::load();
+        saved.layout = Some(r.layout.clone()).filter(|l| l != settings::LAYOUTS[0]);
+        settings::save(&saved).map_err(|e| format!("{e:#}"))?;
+        Ok(json!({"layout": r.layout}))
+    })
+    .await
 }
 
 #[derive(Deserialize)]

@@ -103,7 +103,14 @@ pub struct Settings {
     /// Interface and answer language; None = English.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<trainer_llm::lang::Lang>,
+    /// Page layout: "classic" (engine and moves beside the board); None =
+    /// the default, the coach beside the board.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
 }
+
+/// Layouts the page knows; the first is the default.
+pub const LAYOUTS: [&str; 2] = ["coach", "classic"];
 
 /// The provider the coach talks to, fully resolved.
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -336,6 +343,19 @@ mod tests {
         assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), s);
         let old: Settings = serde_json::from_str(r#"{"providers":{}}"#).unwrap();
         assert_eq!(old.language, None);
+    }
+
+    #[test]
+    fn the_default_layout_is_not_written() {
+        let s = Settings {
+            layout: Some("classic".into()),
+            ..Settings::default()
+        };
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(text.contains(r#""layout":"classic""#), "{text}");
+        let old: Settings = serde_json::from_str(r#"{"providers":{}}"#).unwrap();
+        assert_eq!(old.layout, None);
+        assert_eq!(LAYOUTS[0], "coach");
     }
 
     #[test]

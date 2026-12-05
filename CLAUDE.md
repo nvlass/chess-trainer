@@ -203,7 +203,15 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     out by `coachNotesIn` (flattened to one paragraph by the export), and
     the move list keeps only the rest of the comment.
     The setting: `language` in the settings file, `/api/language`,
-    `--lang` / `$CHESS_TRAINER_LANG`. `web/vendor/cm-chessboard` is a vendored subset
+    `--lang` / `$CHESS_TRAINER_LANG`.
+    Layouts: `layout` in the settings file (`settings::LAYOUTS`, first =
+    default, not written), `/api/layout`, "Page layout" at the top of the
+    Settings dialog (applies at once). "coach" (default, from a user's
+    sketch: the explanation matters more than the lines): engine and moves
+    under the board, coach beside it and sticky; narrow = board, coach,
+    engine, moves. "classic": engine, moves, coach beside the board. The
+    page moves the three panels (`applyLayout`); localStorage only avoids
+    a jump on load. `web/vendor/cm-chessboard` is a vendored subset
     (see its VERSION); every served file is listed in `ASSETS`. `--json` prints the
   exact shape tools will return. `study` has `ask <text>`, `plan <idea>`,
   `explore [white|black] [text]`, `forget`.
@@ -499,7 +507,8 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
    `test_line`, profile diff) and comes back true / false / partly with
    evidence; the model words the critique from the verdicts. Bench: user
    text in, expected verdicts out.
-4. **Play with the trainer** + **UI layouts**: Stockfish `UCI_LimitStrength`
+4. **Play with the trainer** + **UI layouts** (done: the "coach" layout as
+   default, "classic" in Settings; still to do: the play layout): Stockfish `UCI_LimitStrength`
    / `UCI_Elo` (or `Skill Level`) first; on a ? / ?? or a closed drift
    window the game pauses and the coach asks "why did you play this, what
    are you trying to achieve?"; the answer goes through `check_claims`;
