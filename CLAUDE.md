@@ -430,6 +430,11 @@ stream only the final explanation.
 Released v0.2.0 (2026-12-01; rc1–rc6 first). Items 1 and 5 and the
 Greek check moved to later.
 
+Design decisions, with the evidence behind them, are in
+`docs/decisions.md` (D1, D2, …): add an entry when a choice is made on
+measurements or after weighing alternatives, and don't re-argue an
+accepted one without new evidence.
+
 **Plan for 0.3.0** (agreed 2026-12-05, in order; README's Roadmap mirrors it).
 Theme: plans in human terms, then checking the user's own reasoning. No
 trained model: hand-written detectors with literal definitions, verified by
@@ -451,13 +456,22 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
    αξιωματικός, …): for the Greek player's check too. Not yet: space (no
    definition that worked: "squares behind own pawns" called the French
    Advance equal), the web UI.
-2. **Engine probes**: `pv_plan` = profile at the start and at the end of
-   the engine line (12–16 plies) diffed, plus `drift::summarize` routes
-   ("the engine trades the dark bishops, puts a knight on d5, gets a passed
-   c-pawn"); `trade_value(piece, piece)` = eval with both removed vs now
+2. **Plans from the engine, not from one line** (`docs/decisions.md` D4:
+   the PV is not a plan; at depth 20 its first ~4 plies hold, a third of
+   its goals are gone by 8–12 plies, at every depth). `candidate_plans`:
+   MultiPV lines within ~0.5 pawn of the best, at depth 20; each line
+   rebuilt 4 plies at a time (4 plies of the PV, fresh search, 4 more; at
+   most 12 plies); each described by the profile diff + `drift::summarize`
+   routes; goals reached by 2+ lines = a plan, one-line goals = move-order
+   detail; one idea per group with its eval. Wording: "the good lines
+   share…", never "the best plan is". ~15 depth-20 searches (~20 s on one
+   thread): run in the background with status events, cache per position.
+   Also: `trade_value(piece, piece)` = eval with both removed vs now
    (quiet positions only: refuse with checks or loose pieces);
    `pawn_ending` = kings and pawns only, evaluated. These make "trade my
-   bad knight", "simplify into a passer" checkable.
+   bad knight", "simplify into a passer" checkable. Optional probe: the
+   ideal setup = 2–3 free moves in a row (null move); breaks in check and
+   zugzwang, experimental.
 3. **`check_claims`**: the shared core of "why did you play this?" and
    Q&A. The model only turns the user's words into typed claims
    (`attack`, `prevent`, `trade`, `plan`, `structure`); each goes to a tool
@@ -475,7 +489,7 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
    in the PGN comments). Two forms: (a) the coach asks "what is a good plan
    here?", the user answers in words, the answer goes through
    `check_claims`; (b) the coach offers three plans — best, average, bad —
-   from `pv_plan` over MultiPV candidates / null-move ideas, grouped by
+   from `candidate_plans` over MultiPV candidates / null-move ideas, grouped by
    plan and graded by eval loss, never invented by the model; the user
    picks one and explains why. Positions: review marks and drift windows.
 6. Maia via lc0 (separate GPL process; check the Maia weights' licence

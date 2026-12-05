@@ -326,9 +326,11 @@ Next (0.3.0):
 
 - [ ] Positional overview: good and bad bishops, outposts, weak pawns,
       pawn majorities, space, active rooks, computed in code
-- [ ] Plans in human terms: what the engine's line changes in the position
-      ("trades the dark-squared bishops, gets a passed c-pawn"), whether a
-      trade helps, how the pawn ending looks
+- [ ] Plans in human terms: what the engine's good lines have in common
+      ("they trade the dark-squared bishops and get a passed c-pawn") —
+      not the tail of one line, which a deeper look often changes (see
+      [docs/decisions.md](docs/decisions.md) D4); whether a trade helps,
+      how the pawn ending looks
 - [ ] Checking your reasoning: what you say you wanted ("attack f7",
       "trade my bad bishop") is checked claim by claim by the engine
 - [ ] Play against the trainer at a chosen strength; after a mistake the
