@@ -31,6 +31,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt
 target/release/chess-trainer review examples/opera.pgn
 target/release/chess-trainer study examples/opera.pgn
+target/release/chess-trainer plans --moves "d4 d5 c4 e6 …" [--side black]   # candidate_plans, ~35 s
 target/release/chess-trainer serve            # http://127.0.0.1:8765/
 target/release/chess-trainer bench --llm-model … --price-in 0.15 --price-out 0.60   # see bench/README.md
 ```
@@ -105,6 +106,17 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     bishops); `facts` only says what differs or matters (bishop pair and
     development only when one side has the edge). LLM tool
     `position_profile`.
+  - `plans.rs` `Analyzer::candidate_plans(board, side, limit)` (D4, D6):
+    MultiPV 5 at `PLAN_LIMIT` (depth 20), lines within `WINDOW_CP` (50) of
+    the best, each rebuilt 4 plies at a time to 12 (+ up to 4 while the
+    last move was a capture or check, so an exchange is not cut in half);
+    per line: goals = trades (like-for-like, then `exchange_text`) + profile
+    facts gained/lost, moves of each side as piece + target square, eval
+    eight plies in. `shared_goals` / `shared_moves` / opponent's = in 2+
+    lines; ideas = lines grouped by goals ∪ moves (Jaccard >= 0.3). The
+    other side gets a free move (null move; `NoFreeMove` in check). LLM
+    tool `candidate_plans` (~35 s on one thread, not in any bundle);
+    CLI `plans`.
   - `plan.rs` `check_plan`: matches plan moves to the engine line by
     `MoveKey` (piece + target square, or castling), so `Rd1` == `Rhd1`;
     verdicts engine_agrees / right_idea_wrong_order / playable_alternative /
@@ -469,6 +481,11 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
    detail; one idea per group with its eval. Wording: "the good lines
    share…", never "the best plan is". ~15 depth-20 searches (~20 s on one
    thread): run in the background with status events, cache per position.
+   First version done (`plans.rs`, tool + CLI `plans`; D6): ~35 s, the
+   MultiPV-5 root search is the costly part. Not yet: background run with
+   status events in `serve`, a bench case, Q&A use. Known gap: the same
+   manoeuvre by different squares (Bg5–h4–g3 vs Bg5–f4–h2, both "keep the
+   bishop") counts as different moves.
    Also: `trade_value(piece, piece)` = eval with both removed vs now
    (quiet positions only: refuse with checks or loose pieces);
    `pawn_ending` = kings and pawns only, evaluated. These make "trade my

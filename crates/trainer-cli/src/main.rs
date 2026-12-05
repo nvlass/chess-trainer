@@ -11,7 +11,7 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use trainer_core::analysis::{Analyzer, Verdict};
 use trainer_core::engine::{Engine, Limit};
-use trainer_core::{board_view, features, notation, pgn, Board};
+use trainer_core::{board_view, features, notation, pgn, Board, Color};
 use trainer_llm::bench::Case as BenchCase;
 use trainer_llm::lang::Lang;
 use trainer_llm::modes::{self, Mode};
@@ -262,6 +262,20 @@ enum Cmd {
         #[arg(long, default_value = "startpos")]
         fen: String,
     },
+    /// Plans from several engine lines: what the good lines have in common
+    /// (docs/decisions.md D4). About 20 seconds at depth 20.
+    Plans {
+        #[arg(long, default_value = "startpos")]
+        fen: String,
+        /// Moves (SAN) to play from the FEN first.
+        #[arg(long)]
+        moves: Option<String>,
+        /// white or black (default: the side to move; the other side gets a free move).
+        #[arg(long)]
+        side: Option<String>,
+        #[arg(long = "plan-depth", default_value_t = 20)]
+        plan_depth: u32,
+    },
     /// Judge every move of a game.
     Review {
         pgn: PathBuf,
@@ -413,6 +427,40 @@ fn main() -> Result<()> {
                         l.depth,
                         l.san
                     );
+                }
+            }
+        }
+        Cmd::Plans {
+            fen,
+            moves,
+            side,
+            plan_depth,
+        } => {
+            let mut board = parse_fen(fen)?;
+            if let Some(m) = moves {
+                board = notation::parse_line(&board, m)?.1;
+            }
+            let side = match side.as_deref() {
+                None => board.side_to_move(),
+                Some("white") => Color::White,
+                Some("black") => Color::Black,
+                Some(o) => bail!("--side must be white or black, not {o}"),
+            };
+            let mut a = analyzer(&cli)?;
+            let p = a.candidate_plans(&board, side, Limit::Depth(*plan_depth))?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&p)?);
+            } else {
+                print!("{}", board_view::render(&board, false, !cli.ascii));
+                for l in &p.lines {
+                    println!("  {}  {}", l.eval_white.display(), l.line);
+                    for g in &l.goals {
+                        println!("      {g}");
+                    }
+                }
+                println!();
+                for f in &p.facts {
+                    println!("- {f}");
                 }
             }
         }

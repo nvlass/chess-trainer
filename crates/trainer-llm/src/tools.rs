@@ -2,13 +2,13 @@
 //! model sees comes from here.
 
 use crate::provider::ToolSpec;
-use cozy_chess::{Board, Move, Square};
+use cozy_chess::{Board, Color, Move, Square};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use trainer_core::analysis::Analyzer;
 use trainer_core::engine::{color_name, Score};
-use trainer_core::{features, notation, profile};
+use trainer_core::{features, notation, plans, profile};
 
 const AFTER_MOVES: &str = "Optional. Moves (SAN, space-separated) to play from the current \
 position first; the tool then examines the resulting position. Omit to use the current position.";
@@ -115,6 +115,25 @@ pub fn specs() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "candidate_plans",
+            description: "Plans in human terms, from several engine lines rather than one: \
+                the lines within 0.5 pawns of the best (depth 20), each followed for up \
+                to 12 plies with a fresh search every 4, and what each line changes \
+                (trades, passed pawns, outposts reached, open files taken, bad bishops \
+                traded, ...). `shared_goals` = goals reached by 2+ good lines: that is \
+                the plan. `single_line_goals` are move-order detail, not a plan. Say \
+                \"the good lines share ...\", never \"the best plan is\". Slow (about 20 \
+                seconds): use it for \"what is the plan here\", not for tactics. \
+                `side` = the other side gives its plans with a free move.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "side": {"type": "string", "enum": ["white", "black"], "description": "Optional. Default: the side to move."},
+                    "after_moves": after,
+                },
+            }),
+        },
+        ToolSpec {
             name: "check_plan",
             description: "Check a plan for the side to move: give that side's own intended \
                 moves in order, WITHOUT the opponent's replies (e.g. \"Rd1 Rxd7\"). The first \
@@ -185,6 +204,13 @@ struct LineArgs {
 struct LegalArgs {
     #[serde(default)]
     from_square: Option<String>,
+    #[serde(default)]
+    after_moves: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PlansArgs {
+    side: Option<String>,
     #[serde(default)]
     after_moves: Option<String>,
 }
@@ -356,6 +382,20 @@ pub fn run_with(
             let b = reach(board, &a.after_moves)?;
             let mv = notation::parse_move(&b, &a.mv).map_err(|e| e.to_string())?;
             to_value(&analyzer.judge_move(&b, mv).map_err(|e| e.to_string())?)
+        }),
+        "candidate_plans" => args::<PlansArgs>(raw).and_then(|a| {
+            let b = reach(board, &a.after_moves)?;
+            let side = match a.side.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                None | Some("") => b.side_to_move(),
+                Some("white") => Color::White,
+                Some("black") => Color::Black,
+                Some(other) => return Err(format!("side must be white or black, not '{other}'")),
+            };
+            to_value(
+                &analyzer
+                    .candidate_plans(&b, side, plans::PLAN_LIMIT)
+                    .map_err(|e| e.to_string())?,
+            )
         }),
         "check_plan" => args::<PlanArgs>(raw).and_then(|a| {
             let b = reach(board, &a.after_moves)?;

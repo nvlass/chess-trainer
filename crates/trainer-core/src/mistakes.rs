@@ -160,7 +160,7 @@ fn piece_list(counts: &[i32; 5]) -> String {
 /// Net material change for `mover`, equal trades cancelled, worded by who
 /// comes out ahead: "Black gives a bishop and 2 pawns for a knight",
 /// "White wins a knight for a pawn", "White trades a bishop for a knight".
-fn exchange_text(before: &Board, after: &Board, mover: Color) -> String {
+pub(crate) fn exchange_text(before: &Board, after: &Board, mover: Color) -> String {
     let mine = losses(before, after, mover);
     let theirs = losses(before, after, !mover);
     let mut gave = [0; 5];

@@ -189,3 +189,40 @@ and our own output, but not the PGN:
 a few MB). A source with an explicit open licence (Lichess database,
 CC0) can be committed directly when we need one; the user's own games
 are never committed.
+
+## D6. candidate_plans: what counts as a goal
+
+*2026-12-05, accepted (first version; revisit with a bench).*
+
+**Context.** Implementing D4 on a Queen's Gambit Declined exchange
+position (after 10...Nf8) and a World Championship position at ply 40,
+looking at the output by hand.
+
+**Decision.**
+- Goals are trades (like-for-like pairs first, then the net exchange
+  worded by `exchange_text`) and profile facts gained or lost. Passive
+  pieces are left out: keyed by square, every move of such a piece read as
+  a goal and they filled every list.
+- The side's moves count too, as piece + target square (`plan.rs`
+  `MoveKey`). In the QGD the five good lines shared almost no positional
+  goal but clearly shared moves: h3 and a rook to e1 in 4 of 5, and for
+  Black ...a5, ...Ne4, ...g6, ...Ne6 (against White's b4 minority attack
+  when Black was asked). The opponent's recurring replies are listed too.
+- Ideas: lines grouped by goals ∪ moves at Jaccard >= 0.3 (0.4 split the
+  "h3, Re1, keep the bishop" lines apart; 0.3 gives h3/Rab1 and
+  Rae1/a3 = "trade on e7, Ne5", which is the chess).
+- A line is not cut inside an exchange or a series of checks: it goes on
+  up to 4 plies past 12 while the last move was a capture or check (one
+  line ended "16. e4 Nxe4" = "White loses a pawn").
+- Each line carries the eval of its last fresh search: one line "won a
+  knight for a pawn" and was still +0.01, so the material was not the
+  point.
+
+**Evidence.** By hand on two positions only; `tests/engine.rs`
+`candidate_plans_rebuild_lines_and_find_shared_goals` checks the
+structure, not the chess. A bench case is the next check.
+
+**Consequences.** ~35 s per position on one thread (MultiPV 5 at depth 20
+is most of it): fine for Q&A preparation in the background, too slow for
+a live answer. Manoeuvres that reach different squares for the same
+purpose are not matched yet.

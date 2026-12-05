@@ -22,6 +22,8 @@ pub enum AnalysisError {
     EmptyPlan,
     #[error("a stretch must start and end with the same side's moves inside the game")]
     BadWindow,
+    #[error("the side to move is in check, so the other side cannot have a free move")]
+    NoFreeMove,
 }
 
 /// How costly a move was, in the usual vocabulary.

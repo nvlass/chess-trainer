@@ -124,3 +124,42 @@ fn classifies_a_blunder_that_allows_a_threatened_mate() {
         m.kinds
     );
 }
+
+#[test]
+fn candidate_plans_rebuild_lines_and_find_shared_goals() {
+    let Some(mut a) = analyzer(10) else { return };
+    // Queen's Gambit Declined, exchange structure after 10 moves.
+    let (_, board) = notation::parse_line(
+        &Board::default(),
+        "d4 d5 c4 e6 Nc3 Nf6 cxd5 exd5 Bg5 Be7 e3 c6 Bd3 Nbd7 Qc2 O-O Nf3 Re8 O-O Nf8",
+    )
+    .unwrap();
+    let p = a
+        .candidate_plans(&board, board.side_to_move(), Limit::Depth(10))
+        .unwrap();
+    assert_eq!(p.side, "White");
+    assert!(!p.free_move);
+    assert!(!p.lines.is_empty() && p.lines.len() <= 5);
+    for l in &p.lines {
+        let plies = notation::parse_line(&board, &l.line).unwrap().0.len();
+        assert!(plies <= 12, "{}", l.line);
+    }
+    for g in &p.shared_goals {
+        let n = p.lines.iter().filter(|l| l.goals.contains(&g.goal)).count();
+        assert!(n >= 2 && n == g.lines.len(), "{g:?}");
+    }
+    assert!(p.facts[0].contains("good line"), "{:?}", p.facts);
+    // The analyzer's own limit is restored.
+    assert_eq!(a.limit, Limit::Depth(10));
+
+    // Black's plans with a free move.
+    let p = a
+        .candidate_plans(&board, cozy_chess::Color::Black, Limit::Depth(10))
+        .unwrap();
+    assert!(p.free_move);
+    assert!(
+        p.lines[0].first_move.contains("..."),
+        "{}",
+        p.lines[0].first_move
+    );
+}

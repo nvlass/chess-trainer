@@ -15,6 +15,7 @@ pub mod mistakes;
 pub mod notation;
 pub mod pgn;
 pub mod plan;
+pub mod plans;
 pub mod profile;
 pub mod purpose;
 
