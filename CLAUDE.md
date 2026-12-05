@@ -444,10 +444,13 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
    passed pawn), space, rooks on open files / 7th, bishop pair,
    development. Stockfish's classical eval terms (removed in SF16) are a
    list of ideas only: GPL, write our own from textbook definitions.
-   First version done (`profile.rs`, tool `position_profile`). Not yet:
-   space (no definition that worked: "squares behind own pawns" called the
-   French Advance equal), the profile in the coach bundles (needs a bench
-   run first), the web UI.
+   First version done (`profile.rs`, tool `position_profile`; plan and
+   explore bundles carry `positional_facts`, bench in bench/README.md:
+   same pass rate and cost, used in 8/13 answers instead of 2 on
+   deepseek). Greek glossary got the positional terms (φυλάκιο, κακός
+   αξιωματικός, …): for the Greek player's check too. Not yet: space (no
+   definition that worked: "squares behind own pawns" called the French
+   Advance equal), the web UI.
 2. **Engine probes**: `pv_plan` = profile at the start and at the end of
    the engine line (12–16 plies) diffed, plus `drift::summarize` routes
    ("the engine trades the dark bishops, puts a knight on d5, gets a passed

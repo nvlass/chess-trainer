@@ -8,6 +8,7 @@ use serde::Serialize;
 use trainer_core::analysis::{Analyzer, ThreatReport};
 use trainer_core::engine::{color_name, Score};
 use trainer_core::features::{self, Features};
+use trainer_core::profile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -33,6 +34,9 @@ pub struct Bundle {
     /// move (null move). Hypothetical — the other side really moves next.
     pub free_move_lines: Option<EngineLines>,
     pub features: Features,
+    /// Positional facts (bishops, outposts, weak pawns, majorities, rooks)
+    /// as sentences, from `profile::profile`.
+    pub positional_facts: Vec<String>,
 }
 
 pub fn bundle(analyzer: &mut Analyzer, board: &Board, mode: Mode) -> Result<Bundle, String> {
@@ -59,6 +63,7 @@ pub fn bundle(analyzer: &mut Analyzer, board: &Board, mode: Mode) -> Result<Bund
         opponent_threat,
         free_move_lines,
         features: features::features(board),
+        positional_facts: profile::profile(board).facts,
     })
 }
 
@@ -78,8 +83,8 @@ pub fn instructions(mode: Mode, board: &Board) -> String {
              2. Call check_plan with those moves in the order the user intends, {stm}'s moves only. \
              If the idea can be read in more than one way, check each reading.\n\
              3. Start the answer with the verdict in one sentence (from verdict_text): is the idea \
-             right, is the move order right? Then explain why, using the lines, threats and \
-             features below and the check_plan result. If the move order is wrong, say which move \
+             right, is the move order right? Then explain why, using the lines, threats, \
+             features and positional_facts below and the check_plan result. If the move order is wrong, say which move \
              comes first and what goes wrong otherwise (the continuation).\n\
              If the user's plan is for the side not to move, say so and use opponent_threat instead.\n\
              Be brief: at most about 250 words."
@@ -89,7 +94,9 @@ pub fn instructions(mode: Mode, board: &Board) -> String {
              Group the candidates in engine_lines into 2–3 ideas (plans), e.g. \"open the d-file \
              against the king\", naming the concrete moves and lines from the analysis that belong \
              to each idea and how they compare (eval_text). Mention what the opponent threatens \
-             (opponent_threat) and the relevant features. Call tools only for something the \
+             (opponent_threat) and the relevant features and positional_facts (they say which \
+             pieces are good or bad and what the pawn structure offers; the engine lines say \
+             whether it matters now). Call tools only for something the \
              analysis below does not answer. Be brief: at most about 250 words."
         ),
         Mode::Explore(c) => {

@@ -226,3 +226,34 @@ deepseek-v4p1-flash, glm-5p3-flash and minimax-m3 3/3, no invented moves,
 $0.0006–0.0014
 ([results/2026-12-01-fireworks-summary.jsonl](results/2026-12-01-fireworks-summary.jsonl)).
 
+
+### Positional facts in the bundle (0.3.0)
+
+The plan and explore bundles now carry `positional_facts` from
+`profile.rs` (bad/good bishops, outposts, passive pieces, development,
+weak pawns, majorities, rooks). Same 13 plan/explore cases (incl. Greek)
+before and after, 2026-12-05
+([before](results/2026-12-05-fireworks-profile-before.jsonl),
+[after](results/2026-12-05-fireworks-profile-after.jsonl)):
+
+| Model | Passed before | Passed after | Cost before | Cost after | Answers using positional facts |
+|---|---|---|---|---|---|
+| deepseek-v4p1-flash | 13 | 12 → 13* | $0.031 | $0.030 | 2 → 8 |
+| glm-5p3-flash | 12 → 13* | 11 → 12* | $0.021 | $0.021 | 4 → 5 |
+
+\* With the checker fix below. Three failures (one before, two after) were
+the checker's: the model named a piece by its square ("Nd7 is passive",
+"with Rd1 already there", "attacks the Qb3") and the checker took it for an
+invented move. A token like `Rd1` now counts as grounded when a rook stands
+on d1. The remaining glm failure after is "she" for the queen
+(`scholar-plan-nf6`), unrelated to the profile. Cost unchanged.
+
+Read, not just checked: the facts were used where they fit ("the d5 outpost
+and the queenside majority are long-term trumps, but they are not needed
+now" next to 16.Qb8+), with two loose uses: glm called a 1-vs-0
+development gap "a piece down in development", and deepseek concluded from
+"Bc8 has 0 squares" that the pressure belongs on the dark squares, which
+is its own inference. In Greek, glm first left "outpost" and "d-file" in
+English; with the new glossary terms both models passed 6/6
+([greek](results/2026-12-05-fireworks-profile-greek.jsonl)) and used
+φυλάκιο, ανοιχτή στήλη, υποψήφιο ελεύθερο πιόνι.

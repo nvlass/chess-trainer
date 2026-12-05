@@ -45,7 +45,14 @@ impl Lang {
                  check = σαχ, checkmate = ματ, pin = κάρφωμα, fork = διπλή επίθεση, \
                  inaccuracy = ανακρίβεια, mistake = λάθος, blunder = σοβαρό λάθος, \
                  exchange of pieces / trade = ανταλλαγή, giving up the exchange (a rook for a \
-                 bishop or knight) = δίνει τη διαφορά, winning it = κερδίζει τη διαφορά.",
+                 bishop or knight) = δίνει τη διαφορά, winning it = κερδίζει τη διαφορά, \
+                 open file = ανοιχτή στήλη (\"η ανοιχτή στήλη d\"), half-open file = \
+                 ημιανοιχτή στήλη, 7th rank = 7η οριζόντια, outpost = φυλάκιο, \
+                 bad / good bishop = κακός / καλός αξιωματικός, bishop pair = ζεύγος \
+                 αξιωματικών, development = ανάπτυξη, passed pawn = ελεύθερο πιόνι, \
+                 candidate passed pawn = υποψήφιο ελεύθερο πιόνι, isolated pawn = \
+                 απομονωμένο πιόνι, backward pawn = καθυστερημένο πιόνι, pawn majority = \
+                 πλειοψηφία πιονιών, pawn islands = νησίδες πιονιών.",
             ),
         }
     }

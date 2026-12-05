@@ -3,7 +3,7 @@
 //! "ungrounded" moves (SAN in the answer that is neither legal now nor
 //! anywhere in the analysis the model was given — i.e. invented).
 
-use cozy_chess::Board;
+use cozy_chess::{Board, Piece};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use trainer_core::notation;
@@ -154,8 +154,23 @@ fn looks_like_san(t: &str) -> bool {
 
 /// A bare square like `c6` is a pawn move in SAN, but in prose it usually
 /// names a square: "the knight on c6". Treat it as a square when a piece
-/// stands there or the word before it is a preposition.
+/// stands there or the word before it is a preposition. `Rd1` with a rook
+/// on d1 names that rook ("with Rd1 already on the open file"): no piece
+/// moves to its own square.
 fn names_a_square(board: &Board, prev: &str, token: &str) -> bool {
+    if let [letter, f, r] = token.as_bytes() {
+        let piece = match letter {
+            b'K' => Piece::King,
+            b'Q' => Piece::Queen,
+            b'R' => Piece::Rook,
+            b'B' => Piece::Bishop,
+            b'N' => Piece::Knight,
+            _ => return false,
+        };
+        return format!("{}{}", *f as char, *r as char)
+            .parse::<cozy_chess::Square>()
+            .is_ok_and(|sq| board.piece_on(sq) == Some(piece));
+    }
     if token.len() != 2 {
         return false;
     }
@@ -286,6 +301,16 @@ mod tests {
         // Nf6, g6: legal now. Qxf7: in the analysis. Bb5 (Black has no such
         // bishop move now) and Qd4 are neither.
         assert_eq!(c.ungrounded_moves, vec!["Bb5", "Qd4"]);
+        // Pieces named by their square are not moves; a move to a square the
+        // piece is not on still is.
+        let pieces = check(
+            &case,
+            &b,
+            "The Bc4 and the Qh5 aim at f7; Qd5 is not in the analysis.",
+            grounding,
+            false,
+        );
+        assert_eq!(pieces.ungrounded_moves, vec!["Qd5"]);
         assert_eq!(c.pronouns, vec!["he"]);
         assert!(c.missing.is_empty() && c.forbidden.is_empty());
         assert!(!c.pass());
