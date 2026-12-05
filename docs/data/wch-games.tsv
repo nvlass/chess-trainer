@@ -1,0 +1,93 @@
+event	round	date	white	black	result
+World Championship 28th	1	1972.??.??	Spassky, Boris V	Fischer, Robert James	1-0
+World Championship 28th	8	1972.??.??	Fischer, Robert James	Spassky, Boris V	1-0
+World Championship 28th	15	1972.??.??	Spassky, Boris V	Fischer, Robert James	1/2-1/2
+World Championship 28th	21	1972.??.??	Spassky, Boris V	Fischer, Robert James	0-1
+World Championship 29th	2	1978.??.??	Karpov, Anatoly	Kortschnoj, Viktor	1/2-1/2
+World Championship 29th	13	1978.??.??	Kortschnoj, Viktor	Karpov, Anatoly	0-1
+World Championship 29th	22	1978.??.??	Karpov, Anatoly	Kortschnoj, Viktor	1/2-1/2
+World Championship 29th	32	1978.??.??	Karpov, Anatoly	Kortschnoj, Viktor	1-0
+World Championship 30th	1	1981.??.??	Kortschnoj, Viktor	Karpov, Anatoly	0-1
+World Championship 30th	7	1981.??.??	Kortschnoj, Viktor	Karpov, Anatoly	1-0
+World Championship 30th	12	1981.??.??	Karpov, Anatoly	Kortschnoj, Viktor	1/2-1/2
+World Championship 30th	18	1981.??.??	Karpov, Anatoly	Kortschnoj, Viktor	1-0
+World Championship 31th-KK1	1	1984.??.??	Karpov, Anatoly	Kasparov, Gary	1/2-1/2
+World Championship 31th-KK1	16	1984.??.??	Kasparov, Gary	Karpov, Anatoly	1/2-1/2
+World Championship 31th-KK1	36	1984.??.??	Kasparov, Gary	Karpov, Anatoly	1/2-1/2
+World Championship 31th-KK1	48	1984.??.??	Kasparov, Gary	Karpov, Anatoly	1-0
+World Championship 32th-KK2	1	1985.??.??	Kasparov, Gary	Karpov, Anatoly	1-0
+World Championship 32th-KK2	9	1985.??.??	Kasparov, Gary	Karpov, Anatoly	1/2-1/2
+World Championship 32th-KK2	17	1985.??.??	Kasparov, Gary	Karpov, Anatoly	1/2-1/2
+World Championship 32th-KK2	24	1985.??.??	Karpov, Anatoly	Kasparov, Gary	0-1
+World Championship 33th-KK3	2	1986.??.??	Kasparov, Gary	Karpov, Anatoly	1/2-1/2
+World Championship 33th-KK3	10	1986.??.??	Kasparov, Gary	Karpov, Anatoly	1/2-1/2
+World Championship 33th-KK3	17	1986.??.??	Karpov, Anatoly	Kasparov, Gary	1-0
+World Championship 33th-KK3	24	1986.??.??	Kasparov, Gary	Karpov, Anatoly	1/2-1/2
+World Championship 34th-KK4	1	1987.??.??	Karpov, Anatoly	Kasparov, Gary	1/2-1/2
+World Championship 34th-KK4	7	1987.??.??	Karpov, Anatoly	Kasparov, Gary	1/2-1/2
+World Championship 34th-KK4	17	1987.??.??	Karpov, Anatoly	Kasparov, Gary	1/2-1/2
+World Championship 34th-KK4	24	1987.??.??	Kasparov, Gary	Karpov, Anatoly	1-0
+World Championship 35th-KK5	1	1990.??.??	Karpov, Anatoly	Kasparov, Gary	1/2-1/2
+World Championship 35th-KK5	8	1990.??.??	Kasparov, Gary	Karpov, Anatoly	1/2-1/2
+World Championship 35th-KK5	17	1990.??.??	Karpov, Anatoly	Kasparov, Gary	1-0
+World Championship 35th-KK5	24	1990.??.??	Kasparov, Gary	Karpov, Anatoly	1/2-1/2
+FIDE-Wch	1	1993.??.??	Timman, Jan H	Karpov, Anatoly	0-1
+FIDE-Wch	8	1993.??.??	Karpov, Anatoly	Timman, Jan H	1/2-1/2
+FIDE-Wch	15	1993.??.??	Timman, Jan H	Karpov, Anatoly	0-1
+FIDE-Wch	20	1993.??.??	Karpov, Anatoly	Timman, Jan H	0-1
+PCA-World Championship	1	1993.??.??	Kasparov, Gary	Short, Nigel D	1-0
+PCA-World Championship	8	1993.??.??	Short, Nigel D	Kasparov, Gary	1/2-1/2
+PCA-World Championship	14	1993.??.??	Short, Nigel D	Kasparov, Gary	1/2-1/2
+PCA-World Championship	20	1993.??.??	Short, Nigel D	Kasparov, Gary	1/2-1/2
+PCA-World Championship	1	1995.??.??	Anand, Viswanathan	Kasparov, Gary	1/2-1/2
+PCA-World Championship	6	1995.??.??	Kasparov, Gary	Anand, Viswanathan	1/2-1/2
+PCA-World Championship	11	1995.??.??	Anand, Viswanathan	Kasparov, Gary	0-1
+PCA-World Championship	17	1995.??.??	Anand, Viswanathan	Kasparov, Gary	1/2-1/2
+FIDE-Wch	1	1996.??.??	Karpov, Anatoly	Kamsky, Gata	1-0
+FIDE-Wch	7	1996.??.??	Karpov, Anatoly	Kamsky, Gata	1-0
+FIDE-Wch	12	1996.??.??	Kamsky, Gata	Karpov, Anatoly	1/2-1/2
+FIDE-Wch	18	1996.??.??	Kamsky, Gata	Karpov, Anatoly	1/2-1/2
+Braingames WCC	1	2000.10.08	Kasparov,G	Kramnik,V	1/2-1/2
+Braingames WCC	5	2000.10.15	Kasparov,G	Kramnik,V	1/2-1/2
+Braingames WCC	10	2000.10.24	Kramnik,V	Kasparov,G	1-0
+Braingames WCC	15	2000.11.02	Kasparov,G	Kramnik,V	1/2-1/2
+WCh	1	2004.09.25	Leko,P	Kramnik,V	0-1
+WCh	5	2004.10.02	Leko,P	Kramnik,V	1-0
+WCh	10	2004.10.10	Kramnik,V	Leko,P	1/2-1/2
+WCh	14	2004.10.18	Kramnik,V	Leko,P	1-0
+WCh	1	2006.09.23	Kramnik,V	Topalov,V	1-0
+WCh	4	2006.09.27	Topalov,V	Kramnik,V	1/2-1/2
+WCh	9	2006.10.07	Topalov,V	Kramnik,V	1-0
+WCh	12	2006.10.12	Kramnik,V	Topalov,V	1/2-1/2
+WCh	1	2008.10.14	Kramnik,V	Anand,V	1/2-1/2
+WCh	4	2008.10.18	Anand,V	Kramnik,V	1/2-1/2
+WCh	8	2008.10.24	Kramnik,V	Anand,V	1/2-1/2
+WCh	11	2008.10.29	Anand,V	Kramnik,V	1/2-1/2
+WCh	1	2010.04.24	Topalov,V	Anand,V	1-0
+WCh	5	2010.04.30	Topalov,V	Anand,V	1/2-1/2
+WCh	8	2010.05.04	Topalov,V	Anand,V	1-0
+WCh	12	2010.05.11	Topalov,V	Anand,V	0-1
+WCh 2012	1	2012.05.11	Anand,V	Gelfand,B	1/2-1/2
+WCh 2012	4	2012.05.15	Gelfand,B	Anand,V	1/2-1/2
+WCh 2012	9	2012.05.23	Gelfand,B	Anand,V	1/2-1/2
+WCh 2012	12	2012.05.28	Anand,V	Gelfand,B	1/2-1/2
+WCh 2013	2	2013.11.10	Anand,V	Carlsen,M	1/2-1/2
+WCh 2013	5	2013.11.15	Carlsen,M	Anand,V	1-0
+WCh 2013	7	2013.11.18	Anand,V	Carlsen,M	1/2-1/2
+WCh 2013	10	2013.11.22	Carlsen,M	Anand,V	1/2-1/2
+WCh 2014	1	2014.11.08	Anand,V	Carlsen,M	1/2-1/2
+WCh 2014	4	2014.11.12	Carlsen,M	Anand,V	1/2-1/2
+WCh 2014	7	2014.11.17	Carlsen,M	Anand,V	1/2-1/2
+WCh 2014	11	2014.11.23	Carlsen,M	Anand,V	1-0
+WCh 2016	1	2016.11.11	Carlsen,M	Karjakin,Sergey	1/2-1/2
+WCh 2016	5	2016.11.17	Carlsen,M	Karjakin,Sergey	1/2-1/2
+WCh 2016	8	2016.11.21	Carlsen,M	Karjakin,Sergey	0-1
+WCh 2016	12	2016.11.28	Carlsen,M	Karjakin,Sergey	1/2-1/2
+WCh 2018	1	2018.11.09	Caruana,F	Carlsen,M	1/2-1/2
+WCh 2018	5	2018.11.15	Caruana,F	Carlsen,M	1/2-1/2
+WCh 2018	8	2018.11.19	Caruana,F	Carlsen,M	1/2-1/2
+WCh 2018	12	2018.11.26	Caruana,F	Carlsen,M	1/2-1/2
+WCh 2021	1	2021.11.26	Nepomniachtchi,I	Carlsen,M	1/2-1/2
+WCh 2021	4	2021.11.30	Carlsen,M	Nepomniachtchi,I	1/2-1/2
+WCh 2021	8	2021.12.05	Carlsen,M	Nepomniachtchi,I	1-0
+WCh 2021	11	2021.12.10	Nepomniachtchi,I	Carlsen,M	0-1

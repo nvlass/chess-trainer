@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 use std::io::Write;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use trainer_core::analysis::Analyzer;
 use trainer_core::engine::{Engine, Limit, Score};
 use trainer_core::{features, notation, pgn, plan, profile, Board, Move};
@@ -115,7 +115,7 @@ fn cp(s: Score) -> i32 {
     s.as_cp().clamp(-2000, 2000)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Horizon {
     plies: usize,
     pv_goals: Option<Vec<String>>,
@@ -127,7 +127,7 @@ struct Horizon {
     eval_drift_cp: Option<i32>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Report {
     game: String,
     ply: usize,
@@ -245,13 +245,29 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut depth = 20;
     let mut out_path = None;
+    let mut summary_only = false;
     let mut files = Vec::new();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--depth" => depth = args.next().and_then(|d| d.parse().ok()).expect("--depth N"),
             "--out" => out_path = args.next(),
+            "--summary" => summary_only = true,
             _ => files.push(a),
         }
+    }
+    if summary_only {
+        let reports: Vec<Report> = files
+            .iter()
+            .flat_map(|f| {
+                std::fs::read_to_string(f)
+                    .expect("read jsonl")
+                    .lines()
+                    .map(|l| serde_json::from_str(l).expect("report line"))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        summarize(&format!("{} files", files.len()), &reports);
+        return;
     }
     let engine = Engine::start_default().expect("no engine");
     let mut an = Analyzer::new(engine, Limit::Depth(depth));
@@ -280,7 +296,11 @@ fn main() {
             }
         }
     }
-    println!("depth {depth}, {} positions", reports.len());
+    summarize(&format!("depth {depth}"), &reports);
+}
+
+fn summarize(label: &str, reports: &[Report]) {
+    println!("{label}, {} positions", reports.len());
     let (m, _) = mean(reports.iter().map(|r| r.pv_len as f64));
     println!("PV length (plies, as reported): mean {m:.1}");
     let (m, _) = mean(reports.iter().map(|r| r.exact_survival as f64));
@@ -319,6 +339,27 @@ fn main() {
         let d = drifts.get(drifts.len() / 2).copied().unwrap_or(0);
         println!(
             "  {n:2}    |    {j:.2}      |    {rc:.2}     |   {kr:.2}     | median {d}  (n={jn})"
+        );
+    }
+    println!("by game ply | positions | exact (median) | goal recall 8 / 12 | key recall 8 / 12");
+    for ply in PLIES {
+        let rs: Vec<&Report> = reports.iter().filter(|r| r.ply == ply).collect();
+        if rs.is_empty() {
+            continue;
+        }
+        let mut ex: Vec<usize> = rs.iter().map(|r| r.exact_survival).collect();
+        ex.sort();
+        let at = |k: usize, g: &dyn Fn(&Horizon) -> Option<f64>| {
+            mean(rs.iter().filter_map(|r| g(&r.horizons[k]))).0
+        };
+        println!(
+            "  {ply:3}       | {:3}       | {:2}             | {:.2} / {:.2}        | {:.2} / {:.2}",
+            rs.len(),
+            ex[ex.len() / 2],
+            at(1, &|h| h.goal_recall),
+            at(2, &|h| h.goal_recall),
+            at(1, &|h| h.key_recall),
+            at(2, &|h| h.key_recall)
         );
     }
 }

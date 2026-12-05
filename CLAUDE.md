@@ -457,8 +457,11 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
    definition that worked: "squares behind own pawns" called the French
    Advance equal), the web UI.
 2. **Plans from the engine, not from one line** (`docs/decisions.md` D4:
-   the PV is not a plan; at depth 20 its first ~4 plies hold, a third of
-   its goals are gone by 8–12 plies, at every depth). `candidate_plans`:
+   the PV is not a plan; at depth 20 its first ~4 plies mostly hold —
+   97% of goals on the user's games, 81% on 336 World Championship
+   positions — and a third of its goals are gone by 8–12 plies, at every
+   depth and in every phase; D5: public game sets are committed as a
+   rebuild recipe, not as PGN). `candidate_plans`:
    MultiPV lines within ~0.5 pawn of the best, at depth 20; each line
    rebuilt 4 plies at a time (4 plies of the PV, fresh search, 4 more; at
    most 12 plies); each described by the profile diff + `drift::summarize`

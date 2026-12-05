@@ -118,13 +118,40 @@ filter; piece counts make goal recall look a little better (a trade on
 move 3 is easy to match). Raw results not committed (the user's private
 games); re-run the example on any PGN set.
 
+*Master games (added the same day).* 336 positions from 92 World
+Championship match games, 1972–2021 (23 matches, 4 games each; list and
+rebuild script in `docs/data/`, see D5), depth 20, same method:
+
+| depth 20 | user's games (35) | World Championship games (336) |
+|---|---|---|
+| Exact PV survives (median / mean plies) | 5 / – | 3 / 4.6 |
+| Fresh search agrees, plies 1–4 | 85–91% | 71–79% |
+| Fresh search agrees, plies 10–15 | 47–74% | 59–65% |
+| Goal recall at 4 / 8 / 12 / 16 plies | .97 / .68 / .67 / .58 | .81 / .69 / .62 / .59 |
+| Key recall at 4 / 8 / 12 / 16 plies | .93 / .76 / .65 / .55 | .84 / .69 / .60 / .54 |
+| Eval drift after 4 / 8 / 12 / 16 plies (median cp) | – / 10 / – / 12 | 6 / 7 / 9 / 13 |
+
+By game ply (masters): plies 20 / 30 / 40 / 50 give goal recall at 8
+plies .66 / .67 / .70 / .73 and at 12 plies .61 / .58 / .68 / .62: no
+phase is clearly more reliable, so one rule for the whole game.
+
+Read: master positions are more balanced, with more moves of almost equal
+value, so even the start of the line is less certain (a fifth of the
+goals at 4 plies are reached another way). From 8 plies on both sets
+agree: about two thirds of the goals at 8–12 plies, under 60% at 16, and
+the eval barely moves (one good continuation among several). The
+decision below holds; the masters make "rebuild from fresh searches and
+look for what recurs" more necessary, not less. Results:
+`docs/data/wch-pv-stability-d20.jsonl` (`--summary` reprints the tables).
+
 **Decision.** A plan is what *recurs across several good lines*, each
 rebuilt from fresh searches — never the tail of one PV.
 - Probes that describe plans search at depth 20 (12–16 diverge after 2–3
   plies).
 - A line is trusted 4 plies at a time: take 4 plies of the PV, search
   again from there, take 4 more; at most 12 plies. Nothing past 12 plies
-  is stated as a goal.
+  is stated as a goal. (4 plies: 81–97% of goals hold; 2-ply segments
+  would double the cost for a gain not measured yet.)
 - Candidates: MultiPV lines within ~0.5 pawn of the best. A goal reached
   by 2+ lines is part of a plan; a goal in one line only is a move-order
   detail. Each group of lines is one idea with its own eval.
@@ -136,3 +163,29 @@ Q&A preparation in the background (status events like the review), too
 slow to sit inside every coach answer; cache per position. More engine
 threads would cut it but make results less reproducible (an opt-in
 setting, not a default).
+
+## D5. Public game collections: commit the recipe, not the PGN
+
+*2026-12-05, accepted.*
+
+**Context.** Measurements like D4 should be reproducible on well-known
+games, not only on the user's private ones. The World Championship games
+came from PGN Mentor's player files (pgnmentor.com), which are free to
+download but carry no licence ("Copyright 64 Squares"); in the EU a
+collection can also be protected as a database, whatever the games' own
+status.
+
+**Decision.** The repo holds what is needed to rebuild the set exactly,
+and our own output, but not the PGN:
+- `docs/data/select_wch.py`: download URLs in its docstring and the
+  selection (World Championship events, 42+ plies, duplicates dropped,
+  matches with 6+ games, 4 games spread over each match);
+- `docs/data/wch-games.tsv`: the 92 selected games (event, round, date,
+  players, result), so a different download can be checked against it;
+- results such as `wch-pv-stability-d20.jsonl`: single positions (FEN)
+  with engine lines, not game scores.
+
+**Consequences.** Anyone re-running needs the download (6 zip files,
+a few MB). A source with an explicit open licence (Lichess database,
+CC0) can be committed directly when we need one; the user's own games
+are never committed.
