@@ -116,6 +116,7 @@ export default {
   "analysing the position…": "η μηχανή αναλύει τη θέση…",
   "calling {name}…": "κλήση {name}…",
   "writing…": "γράφει…",
+  "comparing several engine lines (about 30 seconds)": "σύγκριση πολλών γραμμών της μηχανής (περίπου 30 δευτερόλεπτα)",
   "cut off at the token limit: restart with a larger --llm-max-tokens (or CHESS_TRAINER_LLM_MAX_TOKENS)": "κόπηκε στο όριο των tokens: ξεκινήστε ξανά με μεγαλύτερο --llm-max-tokens (ή CHESS_TRAINER_LLM_MAX_TOKENS)",
   "The model returned no answer text (finish reason: {reason}), even after being asked once more. Try again, or pick another model. With --llm-log, the log shows what it did.": "Το μοντέλο δεν έδωσε κείμενο απάντησης (λόγος τερματισμού: {reason}), ακόμα και όταν του ζητήθηκε ξανά. Δοκιμάστε πάλι ή διαλέξτε άλλο μοντέλο. Με --llm-log, το αρχείο καταγραφής δείχνει τι έκανε.",
   "no model chosen: open Settings (top right) to pick a provider and model": "δεν έχει επιλεγεί μοντέλο: ανοίξτε τις Ρυθμίσεις (πάνω δεξιά) για να διαλέξετε πάροχο και μοντέλο",
