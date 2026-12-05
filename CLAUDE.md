@@ -97,6 +97,14 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     to take), now_loses (a mistake now), much_weaker / weaker, still_works.
     From a user report: the coach said 17.a3 "does not prevent Nb4" because
     Nb4 stayed legal, and looked at the position after a3 (a2 empty).
+  - `profile.rs` `profile`: positional facts per side with literal
+    definitions on each field (bad/good bishop by *fixed* own pawns on
+    its colour vs the other, outposts, passive N/B, undeveloped up to move
+    20, backward pawns, islands, wing majorities, candidate passers,
+    rooks on open/half-open files / 7th, doubled rooks, opposite-coloured
+    bishops); `facts` only says what differs or matters (bishop pair and
+    development only when one side has the edge). LLM tool
+    `position_profile`.
   - `plan.rs` `check_plan`: matches plan moves to the engine line by
     `MoveKey` (piece + target square, or castling), so `Rd1` == `Rhd1`;
     verdicts engine_agrees / right_idea_wrong_order / playable_alternative /
@@ -422,19 +430,55 @@ stream only the final explanation.
 Released v0.2.0 (2026-12-01; rc1–rc6 first). Items 1 and 5 and the
 Greek check moved to later.
 
-**Plan for 0.3.0** (idea from the user, not designed yet):
-- **Q&A training**, stored as a companion file next to the game's PGN (not
-  in the PGN comments). Two forms: (a) the coach asks "what is a good plan
-  here?", the user answers in words, the answer goes through the plan
-  tools (`check_plan`, `test_line`, `move_purpose`) and the coach
-  criticises it from their results; (b) the coach offers three plans —
-  best, average, bad — and the user picks one and explains why; the coach
-  criticises the choice and the reasoning. Rule as everywhere: the three
-  plans come from the engine (e.g. MultiPV candidates / null-move ideas
-  graded by eval loss, grouped as ideas like `drift::summarize`), never
-  invented by the model; the model only words them and judges the user's
-  reasoning against tool facts. Positions to ask about: review marks and
-  drift windows are natural candidates. Probably first.
+**Plan for 0.3.0** (agreed 2026-12-05, in order; README's Roadmap mirrors it).
+Theme: plans in human terms, then checking the user's own reasoning. No
+trained model: hand-written detectors with literal definitions, verified by
+the engine where it matters; revisit learned concept probes only if these
+fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
+1. **`position_profile`** (`profile.rs`, no engine): positional facts per
+   side, each a sentence plus data, each definition unit-tested with a FEN:
+   good/bad bishop (own pawns on its colour, fixed ones counted, its
+   mobility), outposts/holes (enemy half, defended by an own pawn, no enemy
+   pawn can ever attack it) and pieces on them, bad pieces (low safe
+   mobility), backward pawns, pawn islands, wing majorities (= candidate
+   passed pawn), space, rooks on open files / 7th, bishop pair,
+   development. Stockfish's classical eval terms (removed in SF16) are a
+   list of ideas only: GPL, write our own from textbook definitions.
+   First version done (`profile.rs`, tool `position_profile`). Not yet:
+   space (no definition that worked: "squares behind own pawns" called the
+   French Advance equal), the profile in the coach bundles (needs a bench
+   run first), the web UI.
+2. **Engine probes**: `pv_plan` = profile at the start and at the end of
+   the engine line (12–16 plies) diffed, plus `drift::summarize` routes
+   ("the engine trades the dark bishops, puts a knight on d5, gets a passed
+   c-pawn"); `trade_value(piece, piece)` = eval with both removed vs now
+   (quiet positions only: refuse with checks or loose pieces);
+   `pawn_ending` = kings and pawns only, evaluated. These make "trade my
+   bad knight", "simplify into a passer" checkable.
+3. **`check_claims`**: the shared core of "why did you play this?" and
+   Q&A. The model only turns the user's words into typed claims
+   (`attack`, `prevent`, `trade`, `plan`, `structure`); each goes to a tool
+   (attacks along the line, `move_purpose`, `trade_value`, `check_plan` /
+   `test_line`, profile diff) and comes back true / false / partly with
+   evidence; the model words the critique from the verdicts. Bench: user
+   text in, expected verdicts out.
+4. **Play with the trainer** + **UI layouts**: Stockfish `UCI_LimitStrength`
+   / `UCI_Elo` (or `Skill Level`) first; on a ? / ?? or a closed drift
+   window the game pauses and the coach asks "why did you play this, what
+   are you trying to achieve?"; the answer goes through `check_claims`;
+   the game is saved to the library with the exchanges. Play needs its own
+   layout (big board, chat beside), hence the layout work here.
+5. **Q&A training**, stored as a companion file next to the game's PGN (not
+   in the PGN comments). Two forms: (a) the coach asks "what is a good plan
+   here?", the user answers in words, the answer goes through
+   `check_claims`; (b) the coach offers three plans — best, average, bad —
+   from `pv_plan` over MultiPV candidates / null-move ideas, grouped by
+   plan and graded by eval loss, never invented by the model; the user
+   picks one and explains why. Positions: review marks and drift windows.
+6. Maia via lc0 (separate GPL process; check the Maia weights' licence
+   before offering a download), then the opening book.
+
+Opening book design (step 6):
 - **Opening book** — a separate resource in the data dir, not embedded;
   CLI commands rebuild it (and the page may offer the download like
   Stockfish's). Two parts, one lookup by position (first four FEN fields,

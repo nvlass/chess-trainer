@@ -237,7 +237,7 @@ fn pins(board: &Board) -> Vec<Pin> {
     out
 }
 
-fn file_char(f: File) -> char {
+pub(crate) fn file_char(f: File) -> char {
     (b'a' + f as u8) as char
 }
 
@@ -263,7 +263,7 @@ fn files(board: &Board) -> Files {
     r
 }
 
-fn adjacent_files(f: File) -> BitBoard {
+pub(crate) fn adjacent_files(f: File) -> BitBoard {
     let i = f as usize;
     let mut bb = BitBoard::EMPTY;
     if i > 0 {
@@ -276,7 +276,7 @@ fn adjacent_files(f: File) -> BitBoard {
 }
 
 /// Squares strictly ahead of `sq` (from `c`'s point of view), any file.
-fn ranks_ahead(sq: Square, c: Color) -> BitBoard {
+pub(crate) fn ranks_ahead(sq: Square, c: Color) -> BitBoard {
     let r = sq.rank() as usize;
     let mut bb = BitBoard::EMPTY;
     for rank in Rank::ALL {
@@ -473,7 +473,7 @@ pub struct Change {
 }
 
 /// `"Ne4"` of `color` as words: `"White knight e4"`.
-fn spoken(piece: &str, color: &str) -> String {
+pub(crate) fn spoken(piece: &str, color: &str) -> String {
     let name = match piece.chars().next() {
         Some('P') => "pawn",
         Some('N') => "knight",

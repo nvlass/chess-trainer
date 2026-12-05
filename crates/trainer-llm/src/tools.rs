@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use trainer_core::analysis::Analyzer;
 use trainer_core::engine::{color_name, Score};
-use trainer_core::{features, notation};
+use trainer_core::{features, notation, profile};
 
 const AFTER_MOVES: &str = "Optional. Moves (SAN, space-separated) to play from the current \
 position first; the tool then examines the resulting position. Omit to use the current position.";
@@ -94,6 +94,21 @@ pub fn specs() -> Vec<ToolSpec> {
             description: "Static facts, no evaluation: material, loose (undefended or \
                 insufficiently defended) pieces, pins, open/half-open files, pawn structure \
                 (passed, isolated, doubled), king safety.",
+            parameters: json!({
+                "type": "object",
+                "properties": {"after_moves": after},
+            }),
+        },
+        ToolSpec {
+            name: "position_profile",
+            description: "Positional facts as a strong player sees them, no evaluation: \
+                good and bad bishops (own pawns fixed on its colour), bishop pair, \
+                outposts (squares an own pawn defends that no enemy pawn can attack) and \
+                pieces on them, passive knights/bishops, undeveloped pieces, backward \
+                pawns, pawn islands, wing majorities and candidate passed pawns, rooks on \
+                open/half-open files and the 7th, doubled rooks, opposite-coloured \
+                bishops. `facts` has each as a sentence. Whether a feature matters is \
+                for the engine to say.",
             parameters: json!({
                 "type": "object",
                 "properties": {"after_moves": after},
@@ -267,6 +282,9 @@ fn run_static(board: &Board, name: &str, raw: &str) -> Option<Result<Value, Stri
         "position_features" => args::<AfterArgs>(raw)
             .and_then(|a| reach(board, &a.after_moves))
             .and_then(|b| to_value(&features::features(&b))),
+        "position_profile" => args::<AfterArgs>(raw)
+            .and_then(|a| reach(board, &a.after_moves))
+            .and_then(|b| to_value(&profile::profile(&b))),
         "legal_moves" => args::<LegalArgs>(raw).and_then(|a| {
             let b = reach(board, &a.after_moves)?;
             let from = match given(&a.from_square) {
@@ -430,6 +448,24 @@ mod tests {
         assert!(loose
             .iter()
             .any(|l| l["color"] == "black" && l["piece"].as_str().unwrap().contains("e5")));
+    }
+
+    #[test]
+    fn profile_after_moves() {
+        // French Advance reached from the start: Black's c8 bishop is bad.
+        let v = run_s(
+            START,
+            "position_profile",
+            r#"{"after_moves":"e4 e6 d4 d5 e5 c5"}"#,
+        );
+        let facts = v["facts"].as_array().unwrap();
+        assert!(
+            facts.iter().any(|f| f
+                .as_str()
+                .unwrap()
+                .starts_with("The Black bishop c8 is a bad bishop")),
+            "{facts:?}"
+        );
     }
 
     #[test]
