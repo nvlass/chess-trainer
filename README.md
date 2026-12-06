@@ -97,6 +97,10 @@ $B features --fen "r2qkb1r/ppp2ppp/2np1n2/1B2p1B1/4P3/2N2N2/PPPP1PPP/R2QK2R b KQ
 $B review examples/opera.pgn
 $B review --explain examples/opera.pgn
 
+# Plans: what the engine's good lines have in common (about 35 s)
+$B plans --moves "d4 d5 c4 e6 Nc3 Nf6 cxd5 exd5 Bg5 Be7 e3 c6 Bd3 Nbd7 Qc2 O-O Nf3 Re8 O-O Nf8"
+$B plans --side black --fen "…"   # the side not to move gets a free move
+
 # Step through a game interactively
 $B study examples/opera.pgn
 ```
@@ -158,7 +162,14 @@ Load a PGN or set a FEN, step through the game (arrow keys), drag pieces to
 try your own moves — they become variations, shown in parentheses in the
 move list (the engine follows; "Back to main line" returns, "Delete move"
 prunes a try) — and use the coach panel: **Ask**, **Check my plan**,
-**What's good for White / Black?**.
+**What's good for White / Black?**. The coach sits beside the board and
+the engine lines and moves under it; Settings → **Page layout** switches
+back to the classic arrangement (engine, moves and coach beside the
+board). Ask "what is the plan here?" and the coach compares several
+engine lines (half a minute, with a spinner): the moves and named plans
+they share ("a minority attack on the queenside in 3 of 5 lines", "the
+bishop g5 retreats"), what each shared move does ("h3 takes g4 away from
+the knight f6 and bishop c8"), and the opponent's recurring replies.
 
 **Review game** (in the Moves panel) has the engine judge every move of
 the main line, like `chess-trainer review` does in the terminal: it marks
@@ -324,9 +335,10 @@ Done in 0.2.0:
 
 Next (0.3.0):
 
-- [ ] Positional overview: good and bad bishops, outposts, weak pawns,
-      pawn majorities, space, active rooks, computed in code
-- [ ] Plans in human terms: what the engine's good lines have in common
+- [x] Positional overview: good and bad bishops, outposts, weak pawns,
+      pawn majorities, active rooks, computed in code (space: not yet)
+- [x] Plans in human terms (first version; trades and pawn endings not
+      yet): what the engine's good lines have in common
       ("they trade the dark-squared bishops and get a passed c-pawn") —
       not the tail of one line, which a deeper look often changes (see
       [docs/decisions.md](docs/decisions.md) D4); whether a trade helps,
@@ -335,7 +347,9 @@ Next (0.3.0):
       "trade my bad bishop") is checked claim by claim by the engine
 - [ ] Play against the trainer at a chosen strength; after a mistake the
       coach asks what you were trying to do and judges the answer
-- [ ] Other UI layouts (e.g. for playing)
+- [x] Coach beside the board as the default layout, the old one in
+      Settings
+- [ ] A layout for playing
 - [ ] Q&A training, saved next to the game: the coach asks "what is a good
       plan here?" and you answer, or it offers three plans (from the
       engine: one best, one average, one bad) and you pick one and say why;
