@@ -229,6 +229,14 @@ looking at the output by hand.
   bench answers used the tool's ("h3 takes g4 from the f6 knight and c8
   bishop").
 
+- Named plans (`patterns`), literal: pawn break, minority attack (one
+  push to the 4th rank on the wing where the side has fewer pawns),
+  majority advance (two or more pawns of the bigger wing: a single ...a5 in
+  the QGD is against b4, not an advance), manoeuvre (a piece moved twice
+  or more, still on the board, not back on its square, named by its
+  starting square, so different routes of "the bishop g5 retreats" match).
+  Counted across lines like the moves.
+
 **Evidence.** By hand on two positions only; `tests/engine.rs`
 `candidate_plans_rebuild_lines_and_find_shared_goals` checks the
 structure, not the chess. A bench case is the next check.

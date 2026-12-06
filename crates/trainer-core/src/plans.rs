@@ -65,6 +65,13 @@ pub struct CandidateLine {
     /// goes to e1"), so `Rfe1` and `Rae1` count as the same move.
     pub side_plays: Vec<String>,
     pub opponent_plays: Vec<String>,
+    /// Named patterns in the side's moves (see `patterns`): pawn breaks,
+    /// minority attack, majority advance, manoeuvres.
+    pub side_patterns: Vec<String>,
+    pub opponent_patterns: Vec<String>,
+    /// Pattern → how it is played in this line ("g5 → h4 → g3", "b2-b4").
+    #[serde(skip)]
+    pub pattern_details: BTreeMap<String, String>,
     #[serde(skip)]
     pub moves: Vec<Move>,
 }
@@ -109,6 +116,9 @@ pub struct CandidatePlans {
     pub shared_moves: Vec<SharedGoal>,
     /// The opponent's replies found in 2+ lines.
     pub opponent_shared_moves: Vec<SharedGoal>,
+    /// Named patterns found in 2+ lines; `purpose` holds how each line plays it.
+    pub shared_patterns: Vec<SharedGoal>,
+    pub opponent_shared_patterns: Vec<SharedGoal>,
     pub ideas: Vec<Idea>,
     /// Goals of a single line: move-order detail, not a plan.
     pub single_line_goals: Vec<SharedGoal>,
@@ -201,6 +211,8 @@ impl Analyzer {
             shared_goals: Vec::new(),
             shared_moves: Vec::new(),
             opponent_shared_moves: Vec::new(),
+            shared_patterns: Vec::new(),
+            opponent_shared_patterns: Vec::new(),
             ideas: Vec::new(),
             single_line_goals: Vec::new(),
             facts: Vec::new(),
@@ -242,11 +254,39 @@ impl Analyzer {
                 goals: goals.clone(),
                 side_plays: plays(&start, &moves, side),
                 opponent_plays: plays(&start, &moves, !side),
+                side_patterns: Vec::new(),
+                opponent_patterns: Vec::new(),
+                pattern_details: BTreeMap::new(),
                 moves: moves.clone(),
             });
             goal_sets.push(goals);
         }
-        let side_sets: Vec<Vec<String>> = out.lines.iter().map(|l| l.side_plays.clone()).collect();
+        for l in &mut out.lines {
+            for (who, list) in [
+                (side, &mut l.side_patterns),
+                (!side, &mut l.opponent_patterns),
+            ] {
+                for (name, how) in patterns(&start, &l.moves, who) {
+                    list.push(name.clone());
+                    l.pattern_details.insert(name, how);
+                }
+            }
+        }
+        let pat = |f: fn(&CandidateLine) -> &Vec<String>| -> Vec<Vec<String>> {
+            out.lines.iter().map(|l| f(l).clone()).collect()
+        };
+        let (side_pats, opp_pats) = (pat(|l| &l.side_patterns), pat(|l| &l.opponent_patterns));
+        let side_sets: Vec<Vec<String>> = out
+            .lines
+            .iter()
+            .map(|l| {
+                l.side_plays
+                    .iter()
+                    .chain(&l.side_patterns)
+                    .cloned()
+                    .collect()
+            })
+            .collect();
         let opp_sets: Vec<Vec<String>> =
             out.lines.iter().map(|l| l.opponent_plays.clone()).collect();
         // Lines are grouped by what they reach and how they get there.
@@ -262,6 +302,26 @@ impl Analyzer {
         out.single_line_goals = single;
         out.shared_moves = recurring(&side_sets, &firsts).0;
         out.opponent_shared_moves = recurring(&opp_sets, &firsts).0;
+        let details = |shared: Vec<SharedGoal>, lines: &[CandidateLine]| -> Vec<SharedGoal> {
+            shared
+                .into_iter()
+                .map(|mut g| {
+                    let how: Vec<String> = lines
+                        .iter()
+                        .filter(|l| g.lines.contains(&l.first_move))
+                        .filter_map(|l| {
+                            l.pattern_details
+                                .get(&g.goal)
+                                .map(|h| format!("{h} after {}", l.first_move))
+                        })
+                        .collect();
+                    g.purpose = Some(how.join(", "));
+                    g
+                })
+                .collect()
+        };
+        out.shared_patterns = details(recurring(&side_pats, &firsts).0, &out.lines);
+        out.opponent_shared_patterns = details(recurring(&opp_pats, &firsts).0, &out.lines);
         out.ideas = group(&both)
             .into_iter()
             .map(|members| {
@@ -561,6 +621,139 @@ fn roles(start: &Board, moves: &[Move], idx: usize) -> Vec<String> {
     }
     if !supports.is_empty() {
         out.push(format!("supports {}", join(&supports)));
+    }
+    out
+}
+
+/// Rank from `c`'s side, 0 = its back rank.
+fn rel_rank(sq: Square, c: Color) -> usize {
+    let r = sq.rank() as usize;
+    if c == Color::White {
+        r
+    } else {
+        7 - r
+    }
+}
+
+/// Pawns of `c` on files a–d (`queenside`) or e–h.
+fn wing_pawns(b: &Board, c: Color, queenside: bool) -> usize {
+    b.colored_pieces(c, Piece::Pawn)
+        .into_iter()
+        .filter(|s| ((s.file() as usize) < 4) == queenside)
+        .count()
+}
+
+/// Named patterns in `who`'s moves of a line, each with how it is played
+/// here. Literal definitions:
+/// - pawn break: a pawn push (not a capture) after which the pawn attacks
+///   an enemy pawn;
+/// - minority attack: a pawn on files a–c or f–h pushed to its 4th rank or
+///   further, on a wing (a–d / e–h, as in the profile's majorities) where
+///   its side has fewer pawns than the opponent;
+/// - majority advance: the same where its side has more pawns, by two or
+///   more different pawns (one ...a5 in the QGD is against b4, not an
+///   advance of Black's majority);
+/// - manoeuvre: a knight, bishop, rook or queen moved twice or more and
+///   still on the board at the end, named by its starting square, so
+///   Bg5–h4–g3 and Bg5–f4–h2 are the same "bishop g5 retreats".
+fn patterns(start: &Board, moves: &[Move], who: Color) -> Vec<(String, String)> {
+    let s = notation::side_name(who);
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut add = |name: String, how: String| match out.iter_mut().find(|(n, _)| *n == name) {
+        Some((_, h)) => {
+            h.push_str(", ");
+            h.push_str(&how);
+        }
+        None => out.push((name, how)),
+    };
+    // Majority pushes per wing (kingside, queenside): (file, push).
+    let mut majority: [Vec<(cozy_chess::File, String)>; 2] = [Vec::new(), Vec::new()];
+    // (piece, start square, route) for pieces that moved.
+    let mut routes: Vec<(Piece, Square, Vec<Square>)> = Vec::new();
+    let mut b = start.clone();
+    for &m in moves {
+        let mover = b.side_to_move();
+        let piece = b.piece_on(m.from);
+        let capture = b.color_on(m.to) == Some(!mover);
+        let castle = piece == Some(Piece::King) && b.color_on(m.to) == Some(mover);
+        if mover == who && piece == Some(Piece::Pawn) && m.from.file() == m.to.file() {
+            let mut next = b.clone();
+            next.play(m);
+            let push = format!("{}-{}", m.from, m.to);
+            let hits = get_pawn_attacks(m.to, who) & next.colored_pieces(!who, Piece::Pawn);
+            if !hits.is_empty() {
+                let on: Vec<String> = hits.into_iter().map(|q| q.to_string()).collect();
+                add(
+                    format!("{s}'s pawn break {push}"),
+                    format!("{push} (then attacks {})", join(&on)),
+                );
+            }
+            let file = m.to.file() as usize;
+            if rel_rank(m.to, who) >= 3 && !(3..=4).contains(&file) {
+                let queenside = file < 4;
+                let wing = if queenside { "queenside" } else { "kingside" };
+                let (mine, theirs) = (
+                    wing_pawns(&b, who, queenside),
+                    wing_pawns(&b, !who, queenside),
+                );
+                if mine < theirs {
+                    add(format!("a {s} minority attack on the {wing}"), push.clone());
+                } else if mine > theirs {
+                    majority[queenside as usize].push((m.from.file(), push.clone()));
+                }
+            }
+        }
+        if mover == who && !castle {
+            if let Some(p) = piece.filter(|p| !matches!(p, Piece::Pawn | Piece::King)) {
+                match routes
+                    .iter_mut()
+                    .find(|(_, _, r)| r.last() == Some(&m.from))
+                {
+                    Some((_, _, r)) => r.push(m.to),
+                    None => routes.push((p, m.from, vec![m.from, m.to])),
+                }
+            }
+        }
+        if mover != who && capture {
+            routes.retain(|(_, _, r)| r.last() != Some(&m.to));
+        }
+        b.play(m);
+    }
+    for (queenside, pushes) in majority.iter().enumerate().rev() {
+        let mut files: Vec<usize> = pushes.iter().map(|(f, _)| *f as usize).collect();
+        files.sort_unstable();
+        files.dedup();
+        if files.len() >= 2 {
+            let wing = if queenside == 1 {
+                "queenside"
+            } else {
+                "kingside"
+            };
+            let how: Vec<String> = pushes.iter().map(|(_, p)| p.clone()).collect();
+            add(
+                format!("{s} advances the {wing} pawn majority"),
+                how.join(", "),
+            );
+        }
+    }
+    for (p, from, route) in routes {
+        if route.len() < 3 {
+            continue;
+        }
+        let end = *route.last().expect("non-empty");
+        if end == from {
+            continue; // back where it started: no manoeuvre
+        }
+        let verb = match rel_rank(end, who).cmp(&rel_rank(from, who)) {
+            std::cmp::Ordering::Less => "retreats",
+            std::cmp::Ordering::Greater => "advances",
+            std::cmp::Ordering::Equal => "is rerouted",
+        };
+        let path: Vec<String> = route.iter().map(|q| q.to_string()).collect();
+        add(
+            format!("the {s} {} {from} {verb}", notation::piece_name(p)),
+            path.join(" → "),
+        );
     }
     out
 }
@@ -918,6 +1111,30 @@ fn facts(p: &CandidatePlans) -> Vec<String> {
             why.join("; ")
         ));
     }
+    let with_how = |v: &[SharedGoal]| -> Vec<String> {
+        v.iter()
+            .map(|g| {
+                format!(
+                    "{} ({} of {n}: {})",
+                    g.goal,
+                    g.lines.len(),
+                    g.purpose.clone().unwrap_or_default()
+                )
+            })
+            .collect()
+    };
+    if !p.shared_patterns.is_empty() {
+        out.push(format!(
+            "Plans with a name in several good lines: {}.",
+            join(&with_how(&p.shared_patterns))
+        ));
+    }
+    if !p.opponent_shared_patterns.is_empty() {
+        out.push(format!(
+            "The opponent's named plans in several lines: {}.",
+            join(&with_how(&p.opponent_shared_patterns))
+        ));
+    }
     if !p.opponent_shared_moves.is_empty() {
         out.push(format!(
             "The opponent's replies in several lines: {}.",
@@ -1036,6 +1253,35 @@ mod tests {
         assert!(roles(&start, &line("Bxf6"), 0)
             .iter()
             .all(|x| !x.starts_with("takes")));
+    }
+
+    #[test]
+    fn breaks_minority_attack_and_a_manoeuvre() {
+        let start = b("r1bqrnk1/pp2bppp/2p2n2/3p2B1/3P4/2NBPN2/PPQ2PPP/R4RK1 w - - 8 11");
+        let moves = notation::parse_line(&start, "h3 a5 Bf4 Ne4 Bh2 g6 a3 Nd6 b4")
+            .unwrap()
+            .0;
+        let p = patterns(&start, &moves, Color::White);
+        let names: Vec<&str> = p.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "White's pawn break b2-b4",
+                "a White minority attack on the queenside",
+                "the White bishop g5 retreats"
+            ]
+        );
+        assert_eq!(p[0].1, "b2-b4 (then attacks a5)");
+        assert_eq!(p[2].1, "g5 → f4 → h2");
+        // Black: the knight f6 went e4 → d6, still on the board.
+        let p = patterns(&start, &moves, Color::Black);
+        assert_eq!(
+            p,
+            [(
+                "the Black knight f6 is rerouted".to_string(),
+                "f6 → e4 → d6".to_string()
+            )]
+        );
     }
 
     #[test]

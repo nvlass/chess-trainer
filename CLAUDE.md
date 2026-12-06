@@ -115,7 +115,10 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     eight plies in. `shared_goals` / `shared_moves` / opponent's = in 2+
     lines; each shared move gets `roles` (static: squares taken from enemy
     pieces + the moves ruled out in SAN, room made, later moves supported,
-    lines up with enemy major pieces) where it first appears; ideas = lines grouped by goals ∪ moves (Jaccard >= 0.3). The
+    lines up with enemy major pieces) where it first appears; named
+    `patterns` per side (pawn break, minority attack, majority advance,
+    manoeuvre by starting square) → `shared_patterns` with each line's
+    route; ideas = lines grouped by goals ∪ moves (Jaccard >= 0.3). The
     other side gets a free move (null move; `NoFreeMove` in check). LLM
     tool `candidate_plans` (~35 s on one thread, not in any bundle);
     CLI `plans`.
@@ -495,7 +498,9 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
    MultiPV-5 root search is the costly part. Not yet: background run with
    status events in `serve`, a bench case, Q&A use. Known gap: the same
    manoeuvre by different squares (Bg5–h4–g3 vs Bg5–f4–h2, both "keep the
-   bishop") counts as different moves.
+   bishop") counts as different moves — fixed by `patterns`
+   (manoeuvres by starting square). Each shared move says what it does
+   (`roles`).
    Also: `trade_value(piece, piece)` = eval with both removed vs now
    (quiet positions only: refuse with checks or loose pieces);
    `pawn_ending` = kings and pawns only, evaluated. These make "trade my

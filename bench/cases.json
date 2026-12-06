@@ -453,7 +453,8 @@
     "mode": "ask",
     "text": "What should Black be aiming for in this structure, and what is White up to?",
     "expect": [
-      "b4"
+      "b4",
+      "minority"
     ],
     "forbid": [
       "best plan"
@@ -461,6 +462,6 @@
     "tools": [
       "candidate_plans"
     ],
-    "note": "candidate_plans side black (free move), depth 20: Black's lines share g6 and a knight to e6 (3 of 5); White's replies share h3 (4 of 5), Ne5, Bf4, b4 and Rc1 (3 of 5) = the minority attack. The opponent's recurring replies must reach the answer."
+    "note": "candidate_plans side black (free move), depth 20: Black's lines share g6 and a knight to e6 (3 of 5); White's replies share h3 (4 of 5), Ne5, Bf4, b4 and Rc1 (3 of 5) = the minority attack. The opponent's recurring replies must reach the answer. Since the named patterns (2026-12-06) the tool says 'a White minority attack on the queenside (3 of 5)'."
   }
 ]

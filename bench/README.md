@@ -306,3 +306,16 @@ rerun with the checker fix passed. All four answers gave h3's reason from
 the tool ("takes g4 from the f6 knight and c8 bishop") instead of their
 own, and deepseek stopped testing its own ideas with `test_line` (7
 calls instead of 16).
+
+Then **named plans** (`plans.rs` `patterns`, literal): pawn breaks (a
+push after which the pawn attacks an enemy pawn), minority attack (a wing
+pawn pushed to its 4th rank where its side has fewer pawns), majority
+advance (two or more pawns of the bigger wing pushed), manoeuvres (a piece
+moved twice or more and still on the board, named by its starting square:
+Bg5–h4–g3 and Bg5–f4–h2 are both "the White bishop g5 retreats"). The
+QGD now reads "the White bishop g5 retreats (3 of 5)" and, for Black, "a
+White minority attack on the queenside (3 of 5: b2-b4 …)". The black case
+also expects "minority". 4/4
+([results](results/2026-12-06-fireworks-plans-patterns.jsonl)): deepseek
+$0.016, glm $0.006; both name the minority attack and the bishop retreat
+with its two routes.
