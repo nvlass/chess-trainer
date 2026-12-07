@@ -8,12 +8,14 @@ use serde::Serialize;
 use trainer_core::analysis::{Analyzer, ThreatReport};
 use trainer_core::engine::{color_name, Score};
 use trainer_core::features::{self, Features};
-use trainer_core::profile;
+use trainer_core::{plans, profile};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     CheckPlan,
     Explore(Color),
+    /// The plans the good engine lines share (`candidate_plans`), for one side.
+    Plans(Color),
 }
 
 #[derive(Serialize)]
@@ -43,7 +45,7 @@ pub fn bundle(analyzer: &mut Analyzer, board: &Board, mode: Mode) -> Result<Bund
     let stm = board.side_to_move();
     let for_side = match mode {
         Mode::CheckPlan => stm,
-        Mode::Explore(c) => c,
+        Mode::Explore(c) | Mode::Plans(c) => c,
     };
     let lines = engine_lines(analyzer, board, 3)?;
     let best = lines.lines.first().ok_or("the engine returned no lines")?;
@@ -99,6 +101,34 @@ pub fn instructions(mode: Mode, board: &Board) -> String {
              whether it matters now). Call tools only for something the \
              analysis below does not answer. Be brief: at most about 250 words."
         ),
+        Mode::Plans(c) => {
+            let s = side(c);
+            let free = if c == board.side_to_move() {
+                String::new()
+            } else {
+                format!(
+                    " {s} is NOT to move ({stm} moves next): these lines give {s} a free move \
+                     (a null move), so say clearly that they show {s}'s ideas, not what happens next."
+                )
+            };
+            format!(
+                "Mode: PLANS for {s}.{free}\n\
+                 The analysis below is candidate_plans: several engine lines within 0.5 pawns of \
+                 the best, each followed for up to 12 plies; its `facts` sum it up. Explain it in \
+                 this order:\n\
+                 1. What the good lines share: shared_goals, shared_moves (with what each move does, \
+                 from `purpose`) and shared_patterns (named plans with their routes). Say \
+                 \"the good lines share …\", never \"the best plan is\".\n\
+                 2. If there are several ideas, name each with its first moves and eval_text.\n\
+                 3. What the opponent does in these lines (opponent_shared_moves, \
+                 opponent_shared_patterns).\n\
+                 If only one line is close to the best, say the position is concrete and give that \
+                 line instead of a plan. If forced_mate is set, give the mate and nothing else. \
+                 single_line_goals are move-order detail, not a plan. Write moves exactly as they \
+                 appear below; never add a reason that the analysis does not give. Do not call \
+                 candidate_plans again. Be brief: at most about 250 words."
+            )
+        }
         Mode::Explore(c) => {
             let s = side(c);
             format!(
@@ -131,6 +161,33 @@ pub fn message(
         m.push_str(&format!("\nUser: {user_text}\n"));
     }
     m
+}
+
+/// The user turn for a mode, with its analysis computed here: the bundle,
+/// or for `Plans` the `candidate_plans` result (~35 s at depth 20).
+pub fn compose(
+    analyzer: &mut Analyzer,
+    context: &str,
+    mode: Mode,
+    board: &Board,
+    user_text: &str,
+) -> Result<String, String> {
+    let Mode::Plans(c) = mode else {
+        let b = bundle(analyzer, board, mode)?;
+        return Ok(message(context, mode, board, &b, user_text));
+    };
+    let plans = analyzer
+        .candidate_plans(board, c, plans::PLAN_LIMIT)
+        .map_err(|e| e.to_string())?;
+    let json = serde_json::to_string(&plans).unwrap_or_default();
+    let mut m = format!(
+        "{context}\n{}\n\nPre-computed analysis (from the engine and code, trust it):\n{json}\n",
+        instructions(mode, board)
+    );
+    if !user_text.is_empty() {
+        m.push_str(&format!("\nUser: {user_text}\n"));
+    }
+    Ok(m)
 }
 
 /// "Explain this mistake": the classifier's facts about one move, and what
@@ -311,6 +368,18 @@ mod tests {
     use trainer_core::analysis::Verdict;
     use trainer_core::mistakes::{classify, MistakeInput};
     use trainer_core::notation;
+
+    #[test]
+    fn plans_for_the_side_not_to_move_say_it_is_a_free_move() {
+        let b: Board = "r1bqrnk1/pp2bppp/2p2n2/3p2B1/3P4/2NBPN2/PPQ2PPP/R4RK1 w - - 8 11"
+            .parse()
+            .unwrap();
+        let own = instructions(Mode::Plans(Color::White), &b);
+        assert!(own.contains("PLANS for White.") && !own.contains("free move"));
+        let other = instructions(Mode::Plans(Color::Black), &b);
+        assert!(other.contains("Black is NOT to move") && other.contains("free move"));
+        assert!(other.contains("never \"the best plan is\""));
+    }
 
     #[test]
     fn mistake_message_carries_the_facts_and_names_the_move() {

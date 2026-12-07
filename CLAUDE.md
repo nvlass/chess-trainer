@@ -121,7 +121,11 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     route; ideas = lines grouped by goals ∪ moves (Jaccard >= 0.3). The
     other side gets a free move (null move; `NoFreeMove` in check). LLM
     tool `candidate_plans` (~35 s on one thread, not in any bundle);
-    CLI `plans`.
+    CLI `plans`. Coach mode `Mode::Plans(side)` (`modes::compose` runs it
+    before the model, which then needs no tools): page button "Plans for
+    White/Black" (side at the bottom of the board; status event with
+    `slow: true` → seconds counter), study `plans [white|black]`, bench
+    mode `plans white|black`.
   - `plan.rs` `check_plan`: matches plan moves to the engine line by
     `MoveKey` (piece + target square, or castling), so `Rd1` == `Rhd1`;
     verdicts engine_agrees / right_idea_wrong_order / playable_alternative /
@@ -496,7 +500,8 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
    thread): run in the background with status events, cache per position.
    First version done (`plans.rs`, tool + CLI `plans`; D6): ~35 s, the
    MultiPV-5 root search is the costly part. Not yet: background run with
-   status events in `serve`, a bench case, Q&A use. Known gap: the same
+   status events in `serve`, Q&A use. A "Plans for …" button (coach
+   mode `plans`) runs it without a question. Known gap: the same
    manoeuvre by different squares (Bg5–h4–g3 vs Bg5–f4–h2, both "keep the
    bishop") counts as different moves — fixed by `patterns`
    (manoeuvres by starting square). Each shared move says what it does

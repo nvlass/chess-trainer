@@ -162,11 +162,12 @@ Load a PGN or set a FEN, step through the game (arrow keys), drag pieces to
 try your own moves — they become variations, shown in parentheses in the
 move list (the engine follows; "Back to main line" returns, "Delete move"
 prunes a try) — and use the coach panel: **Ask**, **Check my plan**,
-**What's good for White / Black?**. The coach sits beside the board and
+**What's good for White / Black?**, **Plans for White / Black**. The coach sits beside the board and
 the engine lines and moves under it; Settings → **Page layout** switches
 back to the classic arrangement (engine, moves and coach beside the
-board). Ask "what is the plan here?" and the coach compares several
-engine lines (half a minute, with a spinner): the moves and named plans
+board). **Plans for …** (for the side at the bottom of the board; flip it
+for the other side), or a question like "what is the plan here?", has the
+coach compare several engine lines (half a minute, with a counter): the moves and named plans
 they share ("a minority attack on the queenside in 3 of 5 lines", "the
 bishop g5 retreats"), what each shared move does ("h3 takes g4 away from
 the knight f6 and bishop c8"), and the opponent's recurring replies.

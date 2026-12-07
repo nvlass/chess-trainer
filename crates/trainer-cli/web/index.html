@@ -269,6 +269,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
         <button id="btnPlan" title="Check your plan against the engine">Check my plan</button>
         <button id="btnExploreW">What's good for White?</button>
         <button id="btnExploreB">What's good for Black?</button>
+        <button id="btnPlans" title="What the engine's good lines have in common (several lines followed for 12 plies; takes about 30 seconds). For the side at the bottom of the board: flip it (⇅) for the other side">Plans for White</button>
         <button id="btnExplain" hidden title="The engine works out what went wrong with this move (material, mate, an ignored threat…); the coach explains it">Explain</button>
         <button id="btnStretch" hidden title="Several moves that each lost a little but together gave a lot away: the coach compares them with the engine's plan">Explain this stretch</button>
       </div>
@@ -678,7 +679,8 @@ function coachNotesIn(comment) {
 }
 function noteLabel(x) {
   const mode = {summary: t("Key moments"), plan: t("Check my plan"), "explore white": t("What's good for White?"),
-                "explore black": t("What's good for Black?")}[x.mode]
+                "explore black": t("What's good for Black?"), "plans white": t("Plans for White"),
+                "plans black": t("Plans for Black")}[x.mode]
   return [mode, x.question && `“${x.question}”`].filter(Boolean).join(": ")
 }
 function renderAnnot() {
@@ -890,7 +892,12 @@ $("first").onclick = () => { S.cur = S.root; refresh() }
 $("prev").onclick = () => step(-1)
 $("next").onclick = () => step(1)
 $("last").onclick = () => { while (S.cur.children.length) S.cur = S.cur.children[0]; refresh() }
-$("flip").onclick = () => board.setOrientation(board.getOrientation() === COLOR.white ? COLOR.black : COLOR.white)
+// setOrientation finishes asynchronously, so the side at the bottom is kept here.
+let bottom = "white"
+$("flip").onclick = () => {
+  bottom = bottom === "white" ? "black" : "white"
+  board.setOrientation(bottom === "white" ? COLOR.white : COLOR.black); labelPlans()
+}
 $("backToGame").onclick = () => { S.cur = branchPoint(S.cur); refresh() }
 $("deleteMove").onclick = () => {
   const n = S.cur, p = n.parent
@@ -1201,7 +1208,7 @@ function alertMsg(text) {
 }
 function setBusy(b) {
   S.busy = b
-  for (const id of ["btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnExplain", "btnStretch", "btnSummary", "btnForget", "modelSel"]) $(id).disabled = b
+  for (const id of ["btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnPlans", "btnExplain", "btnStretch", "btnSummary", "btnForget", "modelSel"]) $(id).disabled = b
 }
 
 // `opts` (Explain all): `at` = the marked move, or `stretch` = {from, to, node};
@@ -1215,6 +1222,7 @@ async function coach(mode, side, opts = {}) {
   const main = mainLine()
   const label = {ask: t("Ask"), plan: t("Check my plan"),
                  explore: t(side === "white" ? "What's good for White?" : "What's good for Black?"),
+                 plans: t(side === "white" ? "Plans for White" : "Plans for Black"),
                  mistake: mode === "mistake" ? t("Explain {move}", {move: moveName(target)}) : "",
                  drift: st ? t("Explain {from} – {to}", {from: plainMoveName(main[st.from]), to: plainMoveName(main[st.to])}) : "",
                  summary: t("Key moments")}[mode]
@@ -1230,6 +1238,12 @@ async function coach(mode, side, opts = {}) {
   let toolTimer = null
   const stopTimer = () => { clearInterval(toolTimer); toolTimer = null }
   const SLOW_TOOLS = {candidate_plans: "comparing several engine lines (about 30 seconds)"}
+  const startTimer = msg => {
+    stopTimer()
+    const t0 = Date.now()
+    const tick = () => { meta.textContent = `${t(msg)}… ${Math.round((Date.now() - t0) / 1000)} s` }
+    tick(); toolTimer = setInterval(tick, 1000)
+  }
   c.append(chips, ans, meta)
   $("log").prepend(c); $("log").prepend(u)
   if (!auto) { $("question").value = ""; setBusy(true) }
@@ -1253,7 +1267,7 @@ async function coach(mode, side, opts = {}) {
     const r = await fetch("/api/coach", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), signal: opts.signal})
     if (!r.ok) { const v = await r.json().catch(() => ({})); throw new Error(v.error || `HTTP ${r.status}`) }
     await readSse(r, (ev, data) => {
-      if (ev === "status") meta.textContent = t(data.message)
+      if (ev === "status") { if (data.slow) startTimer(data.message); else { stopTimer(); meta.textContent = t(data.message) } }
       else if (ev === "tool_call") {
         const ch = document.createElement("span"); ch.className = "chip"
         ch.textContent = `${data.name} ${short(data.arguments)}`
@@ -1261,11 +1275,8 @@ async function coach(mode, side, opts = {}) {
         ch.onclick = () => ch.classList.toggle("open")
         chips.append(ch); lastChip = pre; stopTimer()
         const slow = SLOW_TOOLS[data.name]
-        if (slow) {
-          const t0 = Date.now()
-          const tick = () => { meta.textContent = `${t(slow)}… ${Math.round((Date.now() - t0) / 1000)} s` }
-          tick(); toolTimer = setInterval(tick, 1000)
-        } else meta.textContent = t("calling {name}…", {name: data.name})
+        if (slow) startTimer(slow)
+        else meta.textContent = t("calling {name}…", {name: data.name})
       } else if (ev === "tool_result") { stopTimer(); if (lastChip) lastChip.textContent = pretty(data.result) }
       else if (ev === "text") { stopTimer(); answer += data.text; ans.innerHTML = md(answer); meta.textContent = t("writing…") }
       else if (ev === "done") {
@@ -1275,7 +1286,7 @@ async function coach(mode, side, opts = {}) {
         showSpent(data.spent_usd, data.spent_incomplete)
         if (!data.empty && answer.trim()) {
           ok = true
-          at.notes.push({model: data.model, mode: mode === "explore" ? `explore ${side}` : mode,
+          at.notes.push({model: data.model, mode: mode === "explore" || mode === "plans" ? `${mode} ${side}` : mode,
                          question: mode === "mistake" || mode === "drift" ? [label, text].filter(Boolean).join(": ") : mode === "summary" ? "" : text, answer})
           renderMoves(); markDirty()
         }
@@ -1562,6 +1573,9 @@ $("btnAsk").onclick = () => coach("ask")
 $("btnPlan").onclick = () => coach("plan")
 $("btnExploreW").onclick = () => coach("explore", "white")
 $("btnExploreB").onclick = () => coach("explore", "black")
+// Plans for the side at the bottom of the board (usually the user's side).
+function labelPlans() { $("btnPlans").textContent = t(bottom === "white" ? "Plans for White" : "Plans for Black") }
+$("btnPlans").onclick = () => coach("plans", bottom)
 $("btnForget").onclick = async () => { await api("/api/forget", {}); $("log").innerHTML = "" }
 $("question").addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) coach("ask") })
 
@@ -1657,6 +1671,7 @@ function setLang(code) {
   LANG = code in TABLES ? code : "en"
   $("langSel").value = LANG
   applyStatic()
+  labelPlans()
   $("btnReview").textContent = t(S.review ? "Cancel review" : "Review game")
   if (S.reviewDone) $("reviewStatus").textContent = reviewSummary(mainLine())
   if (S.engineName !== undefined) $("info").textContent = S.engineName || t("no engine")

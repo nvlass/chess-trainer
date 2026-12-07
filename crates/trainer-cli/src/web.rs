@@ -1045,9 +1045,9 @@ struct CoachReq {
     game_moves: Option<usize>,
     #[serde(default)]
     title: Option<String>,
-    /// `ask`, `plan`, `explore`.
+    /// `ask`, `plan`, `explore`, `plans`, `mistake`, `drift`, `summary`.
     mode: String,
-    /// For explore: `white` / `black`; default the side to move.
+    /// For explore and plans: `white` / `black`; default the side to move.
     #[serde(default)]
     side: Option<String>,
     #[serde(default)]
@@ -1314,6 +1314,11 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
             Some("black") => cozy_chess::Color::Black,
             _ => board.side_to_move(),
         })),
+        "plans" => Some(Mode::Plans(match r.side.as_deref() {
+            Some("white") => cozy_chess::Color::White,
+            Some("black") => cozy_chess::Color::Black,
+            _ => board.side_to_move(),
+        })),
         m => return bad(format!("unknown mode '{m}'")),
     };
     if mode.is_none()
@@ -1430,9 +1435,15 @@ fn run_coach(
         }
         (None, None) => format!("{ctx}\nQuestion: {text}"),
         (Some(m), None) => {
-            send(tx, "status", json!({"message": "analysing the position…"}));
-            let b = modes::bundle(&mut engine(), board, m)?;
-            modes::message(ctx, m, board, &b, text)
+            let status = match m {
+                // `slow`: the page shows a seconds counter.
+                Mode::Plans(_) => {
+                    json!({"message": "comparing several engine lines (about 30 seconds)", "slow": true})
+                }
+                _ => json!({"message": "analysing the position…"}),
+            };
+            send(tx, "status", status);
+            modes::compose(&mut engine(), ctx, m, board, text)?
         }
     };
     let msg = lock(&app.lang).apply(msg);

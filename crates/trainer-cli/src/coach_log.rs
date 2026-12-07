@@ -69,6 +69,7 @@ pub fn mode_label(mode: Option<Mode>) -> String {
         None => "ask".into(),
         Some(Mode::CheckPlan) => "plan".into(),
         Some(Mode::Explore(c)) => format!("explore {}", color_name(c)),
+        Some(Mode::Plans(c)) => format!("plans {}", color_name(c)),
     }
 }
 

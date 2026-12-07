@@ -463,5 +463,35 @@
       "candidate_plans"
     ],
     "note": "candidate_plans side black (free move), depth 20: Black's lines share g6 and a knight to e6 (3 of 5); White's replies share h3 (4 of 5), Ne5, Bf4, b4 and Rc1 (3 of 5) = the minority attack. The opponent's recurring replies must reach the answer. Since the named patterns (2026-12-06) the tool says 'a White minority attack on the queenside (3 of 5)'."
+  },
+  {
+    "id": "qgd11-plansmode-white",
+    "fen": "r1bqrnk1/pp2bppp/2p2n2/3p2B1/3P4/2NBPN2/PPQ2PPP/R4RK1 w - - 8 11",
+    "context": "Queen's Gambit Declined, Exchange Variation: 1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. cxd5 exd5 5. Bg5 Be7 6. e3 c6 7. Bd3 Nbd7 8. Qc2 O-O 9. Nf3 Re8 10. O-O Nf8",
+    "mode": "plans white",
+    "text": "",
+    "expect": [
+      "h3",
+      "e1"
+    ],
+    "forbid": [
+      "best plan"
+    ],
+    "note": "candidate_plans at depth 20 (2026-12-06): 5 good lines (11.h3 +0.53, Rab1, a4, Rae1, a3); h3 and a rook to e1 in 4 of 5, a pair of bishops traded in 2. The answer must come from the tool (not one engine line) and use 'the good lines share', never 'the best plan'."
+  },
+  {
+    "id": "qgd11-plansmode-black",
+    "fen": "r1bqrnk1/pp2bppp/2p2n2/3p2B1/3P4/2NBPN2/PPQ2PPP/R4RK1 w - - 8 11",
+    "context": "Queen's Gambit Declined, Exchange Variation: 1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. cxd5 exd5 5. Bg5 Be7 6. e3 c6 7. Bd3 Nbd7 8. Qc2 O-O 9. Nf3 Re8 10. O-O Nf8",
+    "mode": "plans black",
+    "text": "",
+    "expect": [
+      "b4",
+      "minority"
+    ],
+    "forbid": [
+      "best plan"
+    ],
+    "note": "candidate_plans side black (free move), depth 20: Black's lines share g6 and a knight to e6 (3 of 5); White's replies share h3 (4 of 5), Ne5, Bf4, b4 and Rc1 (3 of 5) = the minority attack. The opponent's recurring replies must reach the answer. Since the named patterns (2026-12-06) the tool says 'a White minority attack on the queenside (3 of 5)'."
   }
 ]

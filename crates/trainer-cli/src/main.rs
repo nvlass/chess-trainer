@@ -772,6 +772,7 @@ commands:
   ask <question>                ask the coach in plain words (needs an LLM endpoint)
   plan <idea>                   coach: check my plan (right idea? right move order?)
   explore [white|black] [text]  coach: what's good here for a side (default: side to move)
+  plans [white|black] [text]    coach: the plans the good engine lines share (~35 s)
   forget                        clear the coach's conversation
   fen                           print the FEN
   q / quit";
@@ -943,16 +944,20 @@ fn study(
                     None => println!("in check — cannot pass"),
                 },
                 "features" => print_features(&features::features(&board)),
-                "ask" | "plan" | "explore" => {
+                "ask" | "plan" | "explore" | "plans" => {
                     let (mode, text) = match cmd {
                         "plan" => (Some(Mode::CheckPlan), rest),
                         "explore" => {
                             let (side, text) = explore_side(rest, board.side_to_move());
                             (Some(Mode::Explore(side)), text)
                         }
+                        "plans" => {
+                            let (side, text) = explore_side(rest, board.side_to_move());
+                            (Some(Mode::Plans(side)), text)
+                        }
                         _ => (None, rest),
                     };
-                    if text.is_empty() && !matches!(mode, Some(Mode::Explore(_))) {
+                    if text.is_empty() && matches!(mode, None | Some(Mode::CheckPlan)) {
                         bail!("{cmd} <text>");
                     }
                     if coach.is_none() {
@@ -966,8 +971,8 @@ fn study(
                         None => format!("{context}\nQuestion: {text}"),
                         Some(m) => {
                             eprintln!("(analysing…)");
-                            let b = modes::bundle(a, &board, m).map_err(anyhow::Error::msg)?;
-                            modes::message(&context, m, &board, &b, text)
+                            modes::compose(a, &context, m, &board, text)
+                                .map_err(anyhow::Error::msg)?
                         }
                     };
                     let msg = llm.lang().apply(msg);
@@ -1122,6 +1127,7 @@ fn bench(
             "ask" | "mistake" | "drift" | "summary" => None,
             "plan" => Some(Mode::CheckPlan),
             "explore" => Some(Mode::Explore(explore_side(rest, board.side_to_move()).0)),
+            "plans" => Some(Mode::Plans(explore_side(rest, board.side_to_move()).0)),
             m => bail!("case {}: unknown mode '{m}'", case.id),
         };
         let mut context = position_context(&None, 0, false, &board);
@@ -1153,8 +1159,7 @@ fn bench(
             }
             (None, None) => format!("{context}\nQuestion: {}", case.text),
             (Some(m), None) => {
-                let b = modes::bundle(a, &board, m).map_err(anyhow::Error::msg)?;
-                modes::message(&context, m, &board, &b, &case.text)
+                modes::compose(a, &context, m, &board, &case.text).map_err(anyhow::Error::msg)?
             }
         };
         let mut s = llm.session()?;

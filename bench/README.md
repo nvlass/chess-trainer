@@ -319,3 +319,13 @@ also expects "minority". 4/4
 ([results](results/2026-12-06-fireworks-plans-patterns.jsonl)): deepseek
 $0.016, glm $0.006; both name the minority attack and the bishop retreat
 with its two routes.
+
+Then a **coach mode** of its own (the page's "Plans for White / Black"
+button; `modes::compose` runs `candidate_plans` first and sends the result
+as the analysis): cases `qgd11-plansmode-white` / `-black`, mode `plans
+white|black`, no question, the same expect/forbid as the `ask` cases.
+2026-12-07, 4/4 with no tool calls
+([results](results/2026-12-07-fireworks-plans-mode.jsonl)): deepseek
+$0.006, glm $0.003 for both cases, about half the cost of `ask`. The
+times in the run leave out the ~35 s of engine work, which comes before
+the model starts. Both answers for Black start with the free-move warning.
