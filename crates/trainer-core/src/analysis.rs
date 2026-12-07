@@ -24,6 +24,8 @@ pub enum AnalysisError {
     BadWindow,
     #[error("the side to move is in check, so the other side cannot have a free move")]
     NoFreeMove,
+    #[error("{0}")]
+    NotComparable(String),
 }
 
 /// How costly a move was, in the usual vocabulary.

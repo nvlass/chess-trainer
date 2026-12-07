@@ -18,5 +18,6 @@ pub mod plan;
 pub mod plans;
 pub mod profile;
 pub mod purpose;
+pub mod simplify;
 
 pub use cozy_chess::{Board, Color, Move, Piece, Square};

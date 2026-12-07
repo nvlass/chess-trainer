@@ -276,6 +276,27 @@ enum Cmd {
         #[arg(long = "plan-depth", default_value_t = 20)]
         plan_depth: u32,
     },
+    /// What trading one piece for another is worth: the eval with both off
+    /// the board against now (quiet positions only).
+    Trade {
+        #[arg(long, default_value = "startpos")]
+        fen: String,
+        /// Moves (SAN) to play from the FEN first.
+        #[arg(long)]
+        moves: Option<String>,
+        /// Square of the piece given, e.g. d2.
+        piece: String,
+        /// Square of the piece taken for it, e.g. e7.
+        for_piece: String,
+    },
+    /// The pawn ending: kings and pawns only, with each side to move.
+    PawnEnding {
+        #[arg(long, default_value = "startpos")]
+        fen: String,
+        /// Moves (SAN) to play from the FEN first.
+        #[arg(long)]
+        moves: Option<String>,
+    },
     /// Judge every move of a game.
     Review {
         pgn: PathBuf,
@@ -462,6 +483,44 @@ fn main() -> Result<()> {
                 for f in &p.facts {
                     println!("- {f}");
                 }
+            }
+        }
+        Cmd::Trade {
+            fen,
+            moves,
+            piece,
+            for_piece,
+        } => {
+            let mut board = parse_fen(fen)?;
+            if let Some(m) = moves {
+                board = notation::parse_line(&board, m)?.1;
+            }
+            let sq = |s: &str| {
+                s.trim()
+                    .parse::<cozy_chess::Square>()
+                    .map_err(|_| anyhow::anyhow!("not a square: {s}"))
+            };
+            let mut a = analyzer(&cli)?;
+            let t = a.trade_value(&board, sq(piece)?, sq(for_piece)?)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&t)?);
+            } else {
+                print!("{}", board_view::render(&board, false, !cli.ascii));
+                println!("{}\n({})", t.verdict_text, t.material_text);
+            }
+        }
+        Cmd::PawnEnding { fen, moves } => {
+            let mut board = parse_fen(fen)?;
+            if let Some(m) = moves {
+                board = notation::parse_line(&board, m)?.1;
+            }
+            let mut a = analyzer(&cli)?;
+            let p = a.pawn_ending(&board)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&p)?);
+            } else {
+                print!("{}", board_view::render(&board, false, !cli.ascii));
+                println!("{}", p.verdict_text);
             }
         }
         Cmd::Features { fen } => {

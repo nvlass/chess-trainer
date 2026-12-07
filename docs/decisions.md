@@ -245,3 +245,38 @@ structure, not the chess. A bench case is the next check.
 is most of it): fine for Q&A preparation in the background, too slow for
 a live answer. Manoeuvres that reach different squares for the same
 purpose are not matched yet.
+
+## D7. Trades and pawn endings: take the pieces off the board
+
+*2026-12-07, accepted (first version).*
+
+**Context.** "Trade my bad bishop" and "simplify into the pawn ending"
+are claims about a position the game has not reached. Playing the trade
+out needs a concrete sequence (often none exists yet); asking the model
+is calculating.
+
+**Decision.** Measure the pieces, not the route: take them off the board
+(`simplify::without`), keep everything else (same side to move), and
+compare engine evals.
+- `trade_value`: both pieces off, depth 20 for both evals (the same limit,
+  so the difference is the trade's). Under 0.25 pawns = "makes little
+  difference". Refused when the position is not quiet (check, or any loose
+  piece): there the tactics decide and a trade's value means nothing.
+  Removing a piece can leave another one loose (a French Advance: Be2
+  defended b5, so "Be2 for Bd7" read -1.63, mostly the pawn); such pieces
+  are listed in `loose_without` and the verdict says part of the
+  difference may be that. Refusing instead would rule out most real
+  trades, which do involve defenders.
+- `pawn_ending`: every piece except kings and pawns off, evaluated with
+  White and with Black to move, because the move often decides (K+P with
+  the opposition: 0.00 vs +6.96). Depth 22: depth 30 took two minutes
+  with ten pawns on one thread for the same verdicts.
+
+**Evidence.** QGD after 10...Nf8: Bg5 for Be7 -0.08 (little difference),
+Bd3 for Bc8 -0.37 (bad for White: the good bishop for the bad one, the
+textbook verdict). Bench: two `ask` cases that must call the tools, 4/4 on
+deepseek and glm (bench/README.md).
+
+**Consequences.** Both are hypothetical and say so (`definition`). A
+recapture lands on another square in a real exchange, which this ignores;
+the engine's lines are the check for that.

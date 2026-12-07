@@ -101,6 +101,11 @@ $B review --explain examples/opera.pgn
 $B plans --moves "d4 d5 c4 e6 Nc3 Nf6 cxd5 exd5 Bg5 Be7 e3 c6 Bd3 Nbd7 Qc2 O-O Nf3 Re8 O-O Nf8"
 $B plans --side black --fen "…"   # the side not to move gets a free move
 
+# Is a trade good? (both pieces off the board vs now; quiet positions only)
+$B trade --fen "r1bqrnk1/pp2bppp/2p2n2/3p2B1/3P4/2NBPN2/PPQ2PPP/R4RK1 w - - 8 11" d3 c8
+# Would the pawn ending win? (kings and pawns only, each side to move; ~15 s)
+$B pawn-ending --fen "2r5/p2k1pp1/7p/8/8/1P3P2/P4KPP/2R5 w - - 0 1"
+
 # Step through a game interactively
 $B study examples/opera.pgn
 ```
@@ -338,12 +343,13 @@ Next (0.3.0):
 
 - [x] Positional overview: good and bad bishops, outposts, weak pawns,
       pawn majorities, active rooks, computed in code (space: not yet)
-- [x] Plans in human terms (first version; trades and pawn endings not
-      yet): what the engine's good lines have in common
+- [x] Plans in human terms (first version): what the engine's good lines
+      have in common
       ("they trade the dark-squared bishops and get a passed c-pawn") —
       not the tail of one line, which a deeper look often changes (see
-      [docs/decisions.md](docs/decisions.md) D4); whether a trade helps,
-      how the pawn ending looks
+      [docs/decisions.md](docs/decisions.md) D4); whether a trade helps
+      ("trading the bishop d3 for the bishop c8 costs White 0.37 pawns")
+      and how the pawn ending looks (with each side to move)
 - [ ] Checking your reasoning: what you say you wanted ("attack f7",
       "trade my bad bishop") is checked claim by claim by the engine
 - [ ] Play against the trainer at a chosen strength; after a mistake the

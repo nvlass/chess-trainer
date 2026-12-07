@@ -329,3 +329,19 @@ white|black`, no question, the same expect/forbid as the `ask` cases.
 $0.006, glm $0.003 for both cases, about half the cost of `ask`. The
 times in the run leave out the ~35 s of engine work, which comes before
 the model starts. Both answers for Black start with the free-move warning.
+
+### Trades and pawn endings (0.3.0 step 2, D7)
+
+Two `ask` cases that must call the new tools: `qgd11-trade-light-bishops`
+(should White trade Bd3 for Black's light-squared bishop? `trade_value`
+says -0.37 for White: no) and `rook-ending-trade-into-pawn-ending` (a pawn
+up, Rxc8 Kxc8 or keep the rooks? `pawn_ending` is winning either side to
+move; the engine's best is the trade, +5.17 vs +3.60 for Rc4). 2026-12-07,
+4/4 ([results](results/2026-12-07-fireworks-trades.jsonl)): deepseek
+$0.0096 (9 and 4 tool calls), glm $0.0028 (2 and 3). Both explain the
+bishop verdict from the profile (Bc8 hemmed in by its own pawns, Bd3
+active). Seen in earlier runs: glm adding its own king-and-pawn ideas
+("Black's king is cut off") next to the tool's verdict. The first version
+of the rook case was broken (Black's king could not recapture on c8, so
+Rxc8+ just won a rook); deepseek said so and failed the expectation, which
+was the case's fault. At depth 30 `pawn_ending` took two minutes; now 22.

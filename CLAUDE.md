@@ -32,6 +32,7 @@ cargo fmt
 target/release/chess-trainer review examples/opera.pgn
 target/release/chess-trainer study examples/opera.pgn
 target/release/chess-trainer plans --moves "d4 d5 c4 e6 …" [--side black]   # candidate_plans, ~35 s
+target/release/chess-trainer trade --fen … d3 c8   # trade_value; pawn-ending --fen …
 target/release/chess-trainer serve            # http://127.0.0.1:8765/
 target/release/chess-trainer bench --llm-model … --price-in 0.15 --price-out 0.60   # see bench/README.md
 ```
@@ -126,6 +127,15 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     White/Black" (side at the bottom of the board; status event with
     `slow: true` → seconds counter), study `plans [white|black]`, bench
     mode `plans white|black`.
+  - `simplify.rs` (D7) positions with pieces taken off (`without`: drops
+    castling rights of a removed rook, refuses an illegal result).
+    `Analyzer::trade_value(board, piece, for_piece)`: eval at depth 20
+    with both off vs now, for the giver; refused when `not_quiet` (check
+    or a loose piece); `loose_without` names pieces loose only because the
+    two are gone (a removed defender), and the verdict warns. `pawn_ending`:
+    kings and pawns only, with White and with Black to move, depth 22
+    (30 took two minutes with ten pawns). LLM tools `trade_value` (squares,
+    "Bd3" accepted) and `pawn_ending`; CLI `trade`, `pawn-ending`.
   - `plan.rs` `check_plan`: matches plan moves to the engine line by
     `MoveKey` (piece + target square, or castling), so `Rd1` == `Rhd1`;
     verdicts engine_agrees / right_idea_wrong_order / playable_alternative /
@@ -506,10 +516,11 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
    bishop") counts as different moves — fixed by `patterns`
    (manoeuvres by starting square). Each shared move says what it does
    (`roles`).
-   Also: `trade_value(piece, piece)` = eval with both removed vs now
-   (quiet positions only: refuse with checks or loose pieces);
-   `pawn_ending` = kings and pawns only, evaluated. These make "trade my
-   bad knight", "simplify into a passer" checkable. Optional probe: the
+   Done (`simplify.rs`, D7): `trade_value(piece, piece)` = eval with both
+   removed vs now (quiet positions only: refuse with checks or loose
+   pieces); `pawn_ending` = kings and pawns only, evaluated with each side
+   to move. These make "trade my bad knight", "simplify into a passer"
+   checkable. Not yet: in `check_claims` (step 3). Optional probe: the
    ideal setup = 2–3 free moves in a row (null move); breaks in check and
    zugzwang, experimental.
 3. **`check_claims`**: the shared core of "why did you play this?" and

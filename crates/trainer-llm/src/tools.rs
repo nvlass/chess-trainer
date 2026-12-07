@@ -134,6 +134,37 @@ pub fn specs() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "trade_value",
+            description: "What trading one piece for another is worth, e.g. \"trade my bad \
+                bishop\" or \"swap off his good knight\": the eval with both pieces taken off \
+                the board against the eval now, for the side giving `piece`. Hypothetical (it \
+                measures the pieces, not how to trade them). Refused when the position is not \
+                quiet (a check or a loose piece): then the tactics matter more. If \
+                `loose_without` is not empty, part of the difference is that loose piece; say \
+                so. Use verdict_text.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "piece": {"type": "string", "description": "Square of the piece given, e.g. \"d3\"."},
+                    "for_piece": {"type": "string", "description": "Square of the opponent's piece taken for it, e.g. \"c8\"."},
+                    "after_moves": after,
+                },
+                "required": ["piece", "for_piece"],
+            }),
+        },
+        ToolSpec {
+            name: "pawn_ending",
+            description: "Would the pawn ending be good? Every piece except kings and pawns \
+                taken off the board, evaluated with White to move and with Black to move \
+                (who moves first often decides a pawn ending). For \"trade everything \
+                off\" or \"go into the king and pawn ending\". Hypothetical: it does not say \
+                how to get there. Use verdict_text.",
+            parameters: json!({
+                "type": "object",
+                "properties": {"after_moves": after},
+            }),
+        },
+        ToolSpec {
             name: "check_plan",
             description: "Check a plan for the side to move: give that side's own intended \
                 moves in order, WITHOUT the opponent's replies (e.g. \"Rd1 Rxd7\"). The first \
@@ -213,6 +244,22 @@ struct PlansArgs {
     side: Option<String>,
     #[serde(default)]
     after_moves: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TradeArgs {
+    piece: String,
+    for_piece: String,
+    #[serde(default)]
+    after_moves: Option<String>,
+}
+
+/// A square from the model: "d3", or a piece with its square ("Bd3").
+fn square_arg(s: &str) -> Result<Square, String> {
+    let t = s.trim();
+    t.get(t.len().saturating_sub(2)..)
+        .and_then(|x| x.to_ascii_lowercase().parse().ok())
+        .ok_or_else(|| format!("'{s}' is not a square: give one like \"d3\""))
 }
 
 #[derive(Deserialize)]
@@ -396,6 +443,18 @@ pub fn run_with(
                     .candidate_plans(&b, side, plans::PLAN_LIMIT)
                     .map_err(|e| e.to_string())?,
             )
+        }),
+        "trade_value" => args::<TradeArgs>(raw).and_then(|a| {
+            let b = reach(board, &a.after_moves)?;
+            to_value(
+                &analyzer
+                    .trade_value(&b, square_arg(&a.piece)?, square_arg(&a.for_piece)?)
+                    .map_err(|e| e.to_string())?,
+            )
+        }),
+        "pawn_ending" => args::<AfterArgs>(raw).and_then(|a| {
+            let b = reach(board, &a.after_moves)?;
+            to_value(&analyzer.pawn_ending(&b).map_err(|e| e.to_string())?)
         }),
         "check_plan" => args::<PlanArgs>(raw).and_then(|a| {
             let b = reach(board, &a.after_moves)?;

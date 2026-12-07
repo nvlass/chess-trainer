@@ -163,3 +163,46 @@ fn candidate_plans_rebuild_lines_and_find_shared_goals() {
         p.lines[0].first_move
     );
 }
+
+#[test]
+fn trading_the_good_bishop_for_the_bad_one_costs_white() {
+    let Some(mut a) = analyzer(10) else { return };
+    // QGD exchange structure: Bd3 is White's good bishop, Bc8 Black's bad one.
+    let board: Board = "r1bqrnk1/pp2bppp/2p2n2/3p2B1/3P4/2NBPN2/PPQ2PPP/R4RK1 w - - 8 11"
+        .parse()
+        .unwrap();
+    let t = a
+        .trade_value(&board, "d3".parse().unwrap(), "c8".parse().unwrap())
+        .unwrap();
+    assert_eq!(t.side, "White");
+    assert!(
+        t.change_for_side_pawns.unwrap() < -0.25,
+        "{}",
+        t.verdict_text
+    );
+    assert!(t.verdict_text.contains("is bad for White"));
+    assert_eq!(t.material_text, "like for like");
+    // Not quiet: the e5 pawn is loose.
+    let loose: Board = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"
+        .parse()
+        .unwrap();
+    let e = a
+        .trade_value(&loose, "f3".parse().unwrap(), "c8".parse().unwrap())
+        .unwrap_err();
+    assert!(e.to_string().contains("not quiet"));
+}
+
+#[test]
+fn a_pawn_ending_with_the_opposition_depends_on_who_moves() {
+    let Some(mut a) = analyzer(10) else { return };
+    // Rooks on: with them off, Ke4/Pe3 against Ke6 wins only with Black to move.
+    let board: Board = "r7/8/4k3/8/4K3/4P3/8/7R w - - 0 1".parse().unwrap();
+    let p = a.pawn_ending(&board).unwrap();
+    assert_eq!(
+        p.fen_white_to_move.as_deref(),
+        Some("8/8/4k3/8/4K3/4P3/8/8 w - - 0 1")
+    );
+    assert!(p.eval_white_if_white_to_move.unwrap().as_cp().abs() < 50);
+    assert!(p.eval_white_if_black_to_move.unwrap().as_cp() > 300);
+    assert!(p.verdict_text.contains("who moves first matters"));
+}

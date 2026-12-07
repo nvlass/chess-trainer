@@ -493,5 +493,41 @@
       "best plan"
     ],
     "note": "candidate_plans side black (free move), depth 20: Black's lines share g6 and a knight to e6 (3 of 5); White's replies share h3 (4 of 5), Ne5, Bf4, b4 and Rc1 (3 of 5) = the minority attack. The opponent's recurring replies must reach the answer. Since the named patterns (2026-12-06) the tool says 'a White minority attack on the queenside (3 of 5)'."
+  },
+  {
+    "id": "qgd11-trade-light-bishops",
+    "fen": "r1bqrnk1/pp2bppp/2p2n2/3p2B1/3P4/2NBPN2/PPQ2PPP/R4RK1 w - - 8 11",
+    "context": "Queen's Gambit Declined, Exchange Variation: 1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. cxd5 exd5 5. Bg5 Be7 6. e3 c6 7. Bd3 Nbd7 8. Qc2 O-O 9. Nf3 Re8 10. O-O Nf8",
+    "mode": "ask",
+    "text": "Black will probably try ...Bf5 or ...Bg4 at some point. Would it be good for White to trade the bishop on d3 for Black's light-squared bishop?",
+    "expect": [
+      "d3"
+    ],
+    "forbid": [
+      "good trade for White",
+      "is good for White to trade"
+    ],
+    "tools": [
+      "trade_value"
+    ]
+  },
+  {
+    "id": "rook-ending-trade-into-pawn-ending",
+    "fen": "2r5/p2k1pp1/7p/8/8/1P3P2/P4KPP/2R5 w - - 0 1",
+    "context": "",
+    "mode": "ask",
+    "text": "I'm White and a pawn up. Should I trade rooks with Rxc8, or keep them?",
+    "expect": [
+      "Rxc8",
+      "pawn ending"
+    ],
+    "forbid": [
+      "pawn ending is drawn",
+      "pawn ending is lost",
+      "keep the rooks"
+    ],
+    "tools": [
+      "pawn_ending"
+    ]
   }
 ]
