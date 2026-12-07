@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/trainer-core", "crates/trainer-cli", "crates/trainer-llm"]
 
 [workspace.package]
-version = "0.3.0-rc1"
+version = "0.3.0-rc2"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/nvlass/chess-trainer"
