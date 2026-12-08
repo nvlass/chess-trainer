@@ -8,6 +8,7 @@
 
 pub mod analysis;
 pub mod board_view;
+pub mod claims;
 pub mod drift;
 pub mod engine;
 pub mod features;

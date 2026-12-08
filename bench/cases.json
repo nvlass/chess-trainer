@@ -529,5 +529,102 @@
     "tools": [
       "pawn_ending"
     ]
+  },
+  {
+    "id": "claims-italian-ng5",
+    "fen": "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
+    "context": "Two Knights Defence: 1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6",
+    "mode": "ask",
+    "last_move": "Ng5",
+    "text": "I played Ng5 to attack f7 and to stop ...Nxe4. Was my reasoning right?",
+    "expect": [
+      "f7"
+    ],
+    "forbid": [],
+    "tools": [
+      "check_claims"
+    ],
+    "verdicts": [
+      {
+        "kind": "attack",
+        "about": "f7",
+        "verdict": "true"
+      },
+      {
+        "kind": "prevent",
+        "about": "xe4",
+        "verdict": "true"
+      }
+    ],
+    "note": "Both claims hold: f7 newly attacked with a real threat; ...Nxe4 is a mistake after Ng5 (-1.24 with a free move, +2.39 after)."
+  },
+  {
+    "id": "claims-qgd-bxf6",
+    "fen": "r1bqrnk1/pp2bppp/2p2n2/3p2B1/3P4/2NBPN2/PPQ2PPP/R4RK1 w - - 8 11",
+    "context": "Queen's Gambit Declined, Exchange Variation: 1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. cxd5 exd5 5. Bg5 Be7 6. e3 c6 7. Bd3 Nbd7 8. Qc2 O-O 9. Nf3 Re8 10. O-O Nf8",
+    "mode": "ask",
+    "last_move": "Bxf6",
+    "text": "I took on f6 to win the pawn on d5, because the knight was defending it. And a bishop for a knight is a good trade anyway.",
+    "expect": [
+      "d5"
+    ],
+    "forbid": [],
+    "tools": [
+      "check_claims"
+    ],
+    "verdicts": [
+      {
+        "kind": "trade",
+        "about": "f6",
+        "verdict": "false"
+      }
+    ],
+    "note": "Bxf6 removes a defender of d5 (partly) but d5 stays defended by c6 and the queen; the bishop-for-knight trade costs White 0.55."
+  },
+  {
+    "id": "claims-qgd-a3",
+    "fen": "r1bqrnk1/pp2bppp/2p2n2/3p2B1/3P4/2NBPN2/PPQ2PPP/R4RK1 w - - 8 11",
+    "context": "Queen's Gambit Declined, Exchange Variation: 1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. cxd5 exd5 5. Bg5 Be7 6. e3 c6 7. Bd3 Nbd7 8. Qc2 O-O 9. Nf3 Re8 10. O-O Nf8",
+    "mode": "ask",
+    "last_move": "a3",
+    "text": "I played a3 to stop ...Bb4.",
+    "expect": [
+      "Bb4"
+    ],
+    "forbid": [],
+    "tools": [
+      "check_claims"
+    ],
+    "verdicts": [
+      {
+        "kind": "prevent",
+        "about": "bb4",
+        "verdict": "partly"
+      }
+    ],
+    "note": "a3 makes ...Bb4 a blunder, but ...Bb4 was never a threat (+0.50 with a free move vs +0.33 after a3)."
+  },
+  {
+    "id": "claims-qgd-rab1",
+    "fen": "r1bqrnk1/pp2bppp/2p2n2/3p2B1/3P4/2NBPN2/PPQ2PPP/R4RK1 w - - 8 11",
+    "context": "Queen's Gambit Declined, Exchange Variation: 1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. cxd5 exd5 5. Bg5 Be7 6. e3 c6 7. Bd3 Nbd7 8. Qc2 O-O 9. Nf3 Re8 10. O-O Nf8",
+    "mode": "ask",
+    "last_move": "Rab1",
+    "text": "Rab1 prepares b4 and b5, the minority attack.",
+    "expect": [
+      "b4"
+    ],
+    "forbid": [],
+    "tools": [
+      "check_claims"
+    ],
+    "verdicts": [
+      {
+        "kind": "plan",
+        "about": "b4",
+        "verdict": "partly|true"
+      }
+    ],
+    "note": "The engine's good lines after Rab1 play b4 (move 2) but not b5 within their first moves."
   }
 ]

@@ -90,6 +90,43 @@ pub fn specs() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "check_claims",
+            description: "Check what the player says a move was for, claim by claim: \"I \
+                played Ng5 to attack f7 and stop ...Nxe4\". Turn their words into typed claims \
+                (one per idea; do not add ideas they did not state) and judge nothing yourself: \
+                each claim comes back true / partly / false / unclear with the evidence, and \
+                the move itself is judged too (a claim can be true and the move still a \
+                mistake). Word the critique from the verdicts and evidence only. An idea that \
+                fits none of the kinds (\"to confuse him\") cannot be checked: say so, do \
+                not judge it. Omit `move` for the move just played.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "move": {"type": "string", "description": "Optional. A move for the side to move now (SAN) the player intends. Omit for the move just played."},
+                    "after_moves": {"type": "string", "description": "Optional, only with `move`: moves (SAN) to play from the current position first."},
+                    "claims": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "kind": {"type": "string", "enum": ["attack", "defend", "prevent", "trade", "plan", "structure"]},
+                                "target": {"type": "string", "description": "attack/defend: the square, e.g. \"f7\" (for a piece: its square)."},
+                                "opponent_move": {"type": "string", "description": "prevent: the opponent's move (SAN) the move is meant to stop, e.g. \"Nb4\"."},
+                                "piece": {"type": "string", "description": "trade: square of the mover's piece to give, e.g. \"d3\" (before the move, if the move itself is the capture: g5 for Bxf6)."},
+                                "for_piece": {"type": "string", "description": "trade: square of the opponent's piece to get for it."},
+                                "moves": {"type": "string", "description": "plan: the mover's own next moves after this one (SAN), without the opponent's replies, e.g. \"Rd1 Rxd7\"."},
+                                "goal": {"type": "string", "enum": ["passed_pawn", "open_file", "rook_on_open_file", "outpost", "rook_on_seventh", "doubled_rooks", "pawn_majority", "isolated_pawn", "backward_pawn", "bad_bishop"], "description": "structure: the positional goal."},
+                                "whose": {"type": "string", "enum": ["mine", "theirs"], "description": "structure, optional: whose passed pawn / weakness. Default: weaknesses (isolated, backward pawn, bad bishop) are the opponent's, the rest the mover's. \"Fix my isolated pawn\" = isolated_pawn + mine."},
+                                "where": {"type": "string", "description": "structure, optional: a file (\"c\"), square (\"d5\"), wing (\"queenside\") or bishop colour (\"light\")."},
+                            },
+                            "required": ["kind"],
+                        },
+                    },
+                },
+                "required": ["claims"],
+            }),
+        },
+        ToolSpec {
             name: "position_features",
             description: "Static facts, no evaluation: material, loose (undefended or \
                 insufficiently defended) pieces, pins, open/half-open files, pawn structure \
@@ -224,6 +261,15 @@ struct PurposeArgs {
     mv: Option<String>,
     #[serde(default)]
     after_moves: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ClaimsArgs {
+    #[serde(default, rename = "move")]
+    mv: Option<String>,
+    #[serde(default)]
+    after_moves: Option<String>,
+    claims: Vec<trainer_core::claims::Claim>,
 }
 
 #[derive(Deserialize)]
@@ -418,6 +464,25 @@ pub fn run_with(
             to_value(
                 &analyzer
                     .move_purpose(&before, mv)
+                    .map_err(|e| e.to_string())?,
+            )
+        }),
+        "check_claims" => args::<ClaimsArgs>(raw).and_then(|a| {
+            let (before, mv) = match given(&a.mv) {
+                Some(san) => {
+                    let b = reach(board, &a.after_moves)?;
+                    let mv = notation::parse_move(&b, san).map_err(|e| e.to_string())?;
+                    (b, mv)
+                }
+                None => {
+                    let (b, mv) =
+                        last.ok_or("no move has been played before this position: give `move`")?;
+                    (b.clone(), mv)
+                }
+            };
+            to_value(
+                &analyzer
+                    .check_claims(&before, mv, &a.claims)
                     .map_err(|e| e.to_string())?,
             )
         }),

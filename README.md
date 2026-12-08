@@ -350,8 +350,10 @@ Next (0.3.0):
       [docs/decisions.md](docs/decisions.md) D4); whether a trade helps
       ("trading the bishop d3 for the bishop c8 costs White 0.37 pawns")
       and how the pawn ending looks (with each side to move)
-- [ ] Checking your reasoning: what you say you wanted ("attack f7",
-      "trade my bad bishop") is checked claim by claim by the engine
+- [x] Checking your reasoning (first version, in Ask): what you say you
+      wanted ("attack f7", "stop ...Nb4", "trade my bad bishop", "then
+      Rd1") is checked claim by claim: true, partly or false, with the
+      reason ("...Bb4 is a blunder after a3, but it was never a threat")
 - [ ] Play against the trainer at a chosen strength; after a mistake the
       coach asks what you were trying to do and judges the answer
 - [x] Coach beside the board as the default layout, the old one in

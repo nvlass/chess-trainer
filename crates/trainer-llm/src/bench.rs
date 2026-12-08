@@ -44,12 +44,33 @@ pub struct Case {
     /// words alone could come from the bundle or a guess.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// `check_claims` verdicts the model's claims must get: the player's
+    /// words must have been turned into claims the tool then judged so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verdicts: Vec<ExpectedVerdict>,
     /// Why the case exists; not shown to the model.
     #[serde(default)]
     pub note: String,
     /// Answer language; the answer must then be mostly in it. Default English.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lang: Option<Lang>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExpectedVerdict {
+    /// The claim kind (`attack`, `prevent`, ...).
+    pub kind: String,
+    /// Case-insensitive words the claim must contain ("f7", "Nb4").
+    #[serde(default)]
+    pub about: String,
+    /// `true`, `partly`, `false`, or several joined by `|` ("true|partly").
+    pub verdict: String,
+}
+
+impl std::fmt::Display for ExpectedVerdict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {} = {}", self.kind, self.about, self.verdict)
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -65,6 +86,9 @@ pub struct Checks {
     /// Tools the case requires that the model did not call.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing_tools: Vec<String>,
+    /// Expected `check_claims` verdicts no claim got.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_verdicts: Vec<String>,
 }
 
 impl Checks {
@@ -76,6 +100,38 @@ impl Checks {
             && !self.truncated
             && !self.wrong_language
             && self.missing_tools.is_empty()
+            && self.missing_verdicts.is_empty()
+    }
+
+    /// Record the case's expected verdicts that no `check_claims` result
+    /// (raw tool JSON) gave.
+    pub fn require_verdicts(&mut self, case: &Case, results: &[&str]) {
+        let got: Vec<(String, String, String)> = results
+            .iter()
+            .filter_map(|r| serde_json::from_str::<serde_json::Value>(r).ok())
+            .flat_map(|v| v["claims"].as_array().cloned().unwrap_or_default())
+            .map(|c| {
+                let s = |k: &str| c[k].as_str().unwrap_or("").to_lowercase();
+                (s("kind"), s("claim"), s("verdict"))
+            })
+            .collect();
+        self.missing_verdicts = case
+            .verdicts
+            .iter()
+            .filter(|e| {
+                let about = e.about.to_lowercase();
+                let wanted: Vec<String> = e
+                    .verdict
+                    .to_lowercase()
+                    .split('|')
+                    .map(String::from)
+                    .collect();
+                !got.iter().any(|(k, claim, v)| {
+                    k == &e.kind.to_lowercase() && claim.contains(&about) && wanted.contains(v)
+                })
+            })
+            .map(|e| e.to_string())
+            .collect();
     }
 
     /// Record the case's required tools that are not among `called`.
@@ -119,6 +175,7 @@ pub fn check(case: &Case, board: &Board, answer: &str, grounding: &str, truncate
         truncated,
         wrong_language: !written_in(answer, case.lang.unwrap_or_default()),
         missing_tools: Vec::new(),
+        missing_verdicts: Vec::new(),
     }
 }
 
@@ -300,6 +357,7 @@ mod tests {
             moves: None,
             items: Vec::new(),
             tools: Vec::new(),
+            verdicts: Vec::new(),
         };
         let c = check(
             &case,
@@ -330,6 +388,25 @@ mod tests {
             ),
             ["Bc8", "Nf8", "Qe7"]
         );
+    }
+
+    #[test]
+    fn expected_verdicts_are_matched_by_kind_words_and_verdict() {
+        let mut case: Case = serde_json::from_str(
+            r#"{"id":"x","fen":"startpos","mode":"ask","verdicts":[
+                {"kind":"attack","about":"f7","verdict":"true"},
+                {"kind":"prevent","about":"nxe4","verdict":"true|partly"}]}"#,
+        )
+        .unwrap();
+        let result = r#"{"claims":[
+            {"claim":"attack f7","kind":"attack","verdict":"true","evidence":""},
+            {"claim":"prevent Nxe4","kind":"prevent","verdict":"false","evidence":""}]}"#;
+        let mut c = Checks::default();
+        c.require_verdicts(&case, &[result]);
+        assert_eq!(c.missing_verdicts, vec!["prevent nxe4 = true|partly"]);
+        case.verdicts.pop();
+        c.require_verdicts(&case, &[result]);
+        assert!(c.pass());
     }
 
     #[test]
@@ -366,6 +443,7 @@ mod tests {
             moves: None,
             items: Vec::new(),
             tools: Vec::new(),
+            verdicts: Vec::new(),
         };
         let grounding = r#"{"continuation":"4. Qxf7#"}"#;
         let answer = "After Nf6 he plays Qxf7# — mate. Better is g6, then Bb5 and Qd4. \

@@ -206,3 +206,53 @@ fn a_pawn_ending_with_the_opposition_depends_on_who_moves() {
     assert!(p.eval_white_if_black_to_move.unwrap().as_cp() > 300);
     assert!(p.verdict_text.contains("who moves first matters"));
 }
+
+#[test]
+fn claims_about_a_move_are_checked_one_by_one() {
+    use trainer_core::claims::{Claim, Truth};
+    let Some(mut a) = analyzer(12) else { return };
+    // Two Knights: 4. Ng5 attacks f7 (a real threat) and makes ...Nxe4 a mistake.
+    let (_, b) = notation::parse_line(&Board::default(), "e4 e5 Nf3 Nc6 Bc4 Nf6").unwrap();
+    let mv = notation::parse_move(&b, "Ng5").unwrap();
+    let claims: Vec<Claim> = serde_json::from_str(
+        r#"[{"kind":"attack","target":"f7"},{"kind":"prevent","opponent_move":"Nxe4"},
+            {"kind":"attack","target":"a7"},{"kind":"prevent","opponent_move":"Qh4"}]"#,
+    )
+    .unwrap();
+    let c = a.check_claims(&b, mv, &claims).unwrap();
+    let v: Vec<Truth> = c.claims.iter().map(|r| r.verdict).collect();
+    assert_eq!(
+        v,
+        [Truth::True, Truth::True, Truth::False, Truth::Unclear],
+        "{:#?}",
+        c.claims
+    );
+    assert!(
+        c.claims[0].evidence.contains("real threat"),
+        "{}",
+        c.claims[0].evidence
+    );
+
+    // QGD exchange: 11. Bxf6 removes a defender of d5, and the bishop for
+    // the knight costs White (the trade claim given square-for-square).
+    let (_, b) = notation::parse_line(
+        &Board::default(),
+        "d4 d5 c4 e6 Nc3 Nf6 cxd5 exd5 Bg5 Be7 e3 c6 Bd3 Nbd7 Qc2 O-O Nf3 Re8 O-O Nf8",
+    )
+    .unwrap();
+    let mv = notation::parse_move(&b, "Bxf6").unwrap();
+    let claims: Vec<Claim> = serde_json::from_str(
+        r#"[{"kind":"attack","target":"d5"},{"kind":"trade","piece":"f6","for_piece":"f6"}]"#,
+    )
+    .unwrap();
+    let c = a.check_claims(&b, mv, &claims).unwrap();
+    assert_eq!(c.claims[0].verdict, Truth::Partly);
+    assert!(c.claims[0].evidence.contains("removes a defender"));
+    assert_eq!(
+        c.claims[1].verdict,
+        Truth::False,
+        "{}",
+        c.claims[1].evidence
+    );
+    assert!(c.claims[1].evidence.contains("makes the trade itself"));
+}

@@ -33,7 +33,11 @@ A case passes when the answer:
 - uses no gendered pronouns for the sides;
 - was not cut off at the token limit;
 - came after calling every tool in the case's `tools` (e.g.
-  `candidate_plans`), when the case lists any.
+  `candidate_plans`), when the case lists any;
+- for `verdicts`: some `check_claims` result has a claim of that `kind`
+  whose text contains `about` with that verdict (`true|partly` allows
+  either): the player's words became the right claim and the tool judged
+  it so.
 
 The checks are deliberately literal; read the answers in `--out` too.
 
@@ -345,3 +349,28 @@ active). Seen in earlier runs: glm adding its own king-and-pawn ideas
 of the rook case was broken (Black's king could not recapture on c8, so
 Rxc8+ just won a rook); deepseek said so and failed the expectation, which
 was the case's fault. At depth 30 `pawn_ending` took two minutes; now 22.
+
+### Checking the player's reasoning (0.3.0 step 3)
+
+`check_claims` (D8): four `ask` cases where the player explains the move
+just played (`last_move`) and the model must call the tool; each case
+also lists the verdicts the claims must get. Two Knights 4.Ng5 "to attack
+f7 and stop ...Nxe4" (both true); QGD 11.Bxf6 "to win d5, and bishop for
+knight is a good trade" (attack d5 partly: a defender gone, d5 still held;
+trade false, -0.55); 11.a3 "to stop ...Bb4" (partly: ...Bb4 becomes a
+blunder but was never a threat); 11.Rab1 "for b4 and b5" (partly: the good
+lines play b4, not b5). 2026-12-07
+([results](results/2026-12-07-fireworks-claims.jsonl)):
+
+| Model | Passed | Cost (4 cases) | Tool calls |
+|---|---|---|---|
+| deepseek-v4p1-flash | 4/4 | $0.014 | 2, 10, 5, 2 |
+| glm-5p3-flash | 2/4 | $0.012 | 2, 2, 2, 3 |
+
+glm's failures change between runs: on Bxf6 it ran its hidden reasoning
+to the token limit (twice in three runs; it passed once), on Rab1 it once
+answered from other tools without `check_claims`. In an earlier run it
+also gave the trade as "f6 for f6" (the tool now reads that as the piece
+that went to f6) and added "a3 supports b4 later", its own idea, which the
+checker flagged. deepseek once named the wrong piece in the trade (d3) and
+called the tool again with g5 after reading the result.

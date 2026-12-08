@@ -768,9 +768,9 @@ fn after(b: &Board, moves: &[Move]) -> Board {
 
 /// A positional fact that can appear or disappear along a line, with the
 /// sentence for each.
-struct Token {
-    gained: String,
-    lost: String,
+pub(crate) struct Token {
+    pub(crate) gained: String,
+    pub(crate) lost: String,
 }
 
 fn token(gained: String, lost: String) -> Token {
@@ -780,7 +780,7 @@ fn token(gained: String, lost: String) -> Token {
 /// Positional state by key. Material is compared separately ([`trades`]).
 /// Passive pieces are left out: keyed by square, every move of such a piece
 /// read as a goal, and they swamped the real ones.
-fn state(b: &Board) -> BTreeMap<String, Token> {
+pub(crate) fn state(b: &Board) -> BTreeMap<String, Token> {
     let p = profile::profile(b);
     let f = features::features(b);
     let mut t = BTreeMap::new();

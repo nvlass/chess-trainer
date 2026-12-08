@@ -280,3 +280,39 @@ deepseek and glm (bench/README.md).
 **Consequences.** Both are hypothetical and say so (`definition`). A
 recapture lands on another square in a real exchange, which this ignores;
 the engine's lines are the check for that.
+
+## D8. check_claims: the model types the claims, the code judges them
+
+*2026-12-07, accepted (first version).*
+
+**Context.** "Why did you play this?" answers mix several ideas ("to
+attack f7 and stop ...Nxe4"). Letting the model judge them is
+calculating; a free-text "explain my reasoning" tool would hide which idea
+failed.
+
+**Decision.** The model only turns the words into typed claims (attack,
+defend, prevent, trade, plan, structure); each kind has a literal check
+and comes back true / partly / false / unclear with evidence, next to the
+move's own verdict (a claim can hold while the move is a mistake).
+- "Partly" is where the teaching is: an attack that only removes a
+  defender (Bxf6 against d5), a prevented move that was never a threat
+  (a3 against ...Bb4: a blunder after a3, but +0.50 with a free move vs
+  +0.33 after a3), follow-ups found for some moves only.
+- A threat is what `move_purpose` calls one: worth `RELEVANT_CP` (0.5
+  pawns) more to the opponent with a free move than after the move.
+  Without that, every "prevent" claim that made a move illegal or bad came
+  back true, threat or not.
+- Follow-up moves are looked for in every engine line within 0.5 pawns
+  (MultiPV 3), not one PV (D4): with the PV alone, "h3 then Rfe1" in the
+  QGD came back false at depth 18; the third good line plays it.
+- Structure goals reuse `plans::state` (the D6 goal tokens), checked after
+  the move and then along the engine's line (8 plies) = partly.
+
+**Evidence.** CLI checks on the Two Knights (4.Ng5) and the QGD exchange
+position (h3, a3, Rab1, Bxf6), an engine test, four bench cases with
+expected verdicts: deepseek 4/4, glm 2/4 (bench/README.md).
+
+**Consequences.** Claims outside the six kinds ("to confuse him", "to keep
+the tension") get no check; the model must say so instead of judging them.
+MoveKey matching counts Rae1 for "Rfe1" (same piece, same square), and the
+evidence shows which move matched.

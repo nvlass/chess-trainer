@@ -13,7 +13,7 @@ use serde::Serialize;
 const IDEAS: usize = 5;
 /// An idea is listed only if, with a free move, it was worth at least this
 /// much more to the opponent than their best move after the real move.
-const RELEVANT_CP: i32 = 50;
+pub(crate) const RELEVANT_CP: i32 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -79,7 +79,7 @@ pub struct MovePurpose {
     pub summary: String,
 }
 
-fn first_plies(line: &str, plies: usize) -> String {
+pub(crate) fn first_plies(line: &str, plies: usize) -> String {
     // "17... Nb4 18. Bd2 Nxa2+ 19. Kb1" — numbers are separate tokens.
     let mut out = Vec::new();
     let mut number = None;

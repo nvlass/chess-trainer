@@ -289,6 +289,19 @@ enum Cmd {
         /// Square of the piece taken for it, e.g. e7.
         for_piece: String,
     },
+    /// Check what a move was meant to do, claim by claim (JSON list, e.g.
+    /// '[{"kind":"attack","target":"f7"},{"kind":"prevent","opponent_move":"Bg4"}]').
+    Claims {
+        #[arg(long, default_value = "startpos")]
+        fen: String,
+        /// Moves (SAN) to play from the FEN first.
+        #[arg(long)]
+        moves: Option<String>,
+        /// The move the claims are about, from that position.
+        #[arg(long = "move")]
+        mv: String,
+        claims: String,
+    },
     /// The pawn ending: kings and pawns only, with each side to move.
     PawnEnding {
         #[arg(long, default_value = "startpos")]
@@ -507,6 +520,34 @@ fn main() -> Result<()> {
             } else {
                 print!("{}", board_view::render(&board, false, !cli.ascii));
                 println!("{}\n({})", t.verdict_text, t.material_text);
+            }
+        }
+        Cmd::Claims {
+            fen,
+            moves,
+            mv,
+            claims,
+        } => {
+            let mut board = parse_fen(fen)?;
+            if let Some(m) = moves {
+                board = notation::parse_line(&board, m)?.1;
+            }
+            let m = notation::parse_move(&board, mv)?;
+            let claims: Vec<trainer_core::claims::Claim> =
+                serde_json::from_str(claims).context("claims must be a JSON list")?;
+            let mut a = analyzer(&cli)?;
+            let c = a.check_claims(&board, m, &claims)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&c)?);
+            } else {
+                print!("{}", board_view::render(&board, false, !cli.ascii));
+                println!(
+                    "{} is {:?} (best {}; {} after it)",
+                    c.played, c.move_verdict, c.best, c.eval_white_after_text
+                );
+                for r in &c.claims {
+                    println!("- {}: {:?}. {}", r.claim, r.verdict, r.evidence);
+                }
             }
         }
         Cmd::PawnEnding { fen, moves } => {
@@ -1230,6 +1271,7 @@ fn bench(
         let lang = case.lang.or(llm.lang).unwrap_or_default();
         let msg = lang.apply(msg);
         let mut tool_calls = Vec::new();
+        let mut claim_results: Vec<String> = Vec::new();
         let started = std::time::Instant::now();
         let result = s.ask(
             msg,
@@ -1240,7 +1282,10 @@ fn bench(
                 Event::ToolCall { name, arguments } => {
                     tool_calls.push(serde_json::json!({"name": name, "arguments": arguments}));
                 }
-                Event::ToolResult { result, .. } => {
+                Event::ToolResult { name, result } => {
+                    if name == "check_claims" {
+                        claim_results.push(result.to_string());
+                    }
                     grounding.push('\n');
                     grounding.push_str(result);
                 }
@@ -1263,6 +1308,8 @@ fn bench(
             .filter_map(|c| c["name"].as_str())
             .collect();
         checks.require_tools(case, &called);
+        let results: Vec<&str> = claim_results.iter().map(String::as_str).collect();
+        checks.require_verdicts(case, &results);
         let ok = error.is_none() && checks.pass();
         passed += ok as usize;
         println!(
@@ -1315,6 +1362,9 @@ fn bench_problems(c: &trainer_llm::bench::Checks, error: Option<&str>) -> String
     }
     if !c.missing_tools.is_empty() {
         p.push(format!("did not call {:?}", c.missing_tools));
+    }
+    if !c.missing_verdicts.is_empty() {
+        p.push(format!("verdicts not given {:?}", c.missing_verdicts));
     }
     if c.truncated {
         p.push("cut off".into());

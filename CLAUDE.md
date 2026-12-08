@@ -33,6 +33,7 @@ target/release/chess-trainer review examples/opera.pgn
 target/release/chess-trainer study examples/opera.pgn
 target/release/chess-trainer plans --moves "d4 d5 c4 e6 …" [--side black]   # candidate_plans, ~35 s
 target/release/chess-trainer trade --fen … d3 c8   # trade_value; pawn-ending --fen …
+target/release/chess-trainer claims --moves "…" --move Ng5 '[{"kind":"attack","target":"f7"}]'
 target/release/chess-trainer serve            # http://127.0.0.1:8765/
 target/release/chess-trainer bench --llm-model … --price-in 0.15 --price-out 0.60   # see bench/README.md
 ```
@@ -136,6 +137,20 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     kings and pawns only, with White and with Black to move, depth 22
     (30 took two minutes with ten pawns). LLM tools `trade_value` (squares,
     "Bd3" accepted) and `pawn_ending`; CLI `trade`, `pawn-ending`.
+  - `claims.rs` (D8) `Analyzer::check_claims(before, mv, claims)`: typed
+    claims (`Claim`, serde tag `kind`) → `Truth` true/partly/false/unclear
+    + evidence, plus the move's own verdict. attack/defend: attackers of
+    the square before vs after (a moved piece followed; a removed defender
+    = partly), and for attacks the null-move threat after the move;
+    prevent: the opponent's move with a free move before vs after
+    (`purpose::status`), "never a threat" (a mistake even then, or not
+    `RELEVANT_CP` better than after the move) caps it at partly; trade:
+    `trade_value` after the move, else before; plan: follow-ups found by
+    `MoveKey` in any MultiPV-3 line within 50 cp (D4: not one PV);
+    structure: `plans::state` keys before → after the move → along the
+    engine line (8 plies) = true / partly / false, direction by goal
+    (strengths appear for mine, weaknesses for theirs, else disappear).
+    Per-claim errors become `unclear`, never fail the call.
   - `plan.rs` `check_plan`: matches plan moves to the engine line by
     `MoveKey` (piece + target square, or castling), so `Rd1` == `Rhd1`;
     verdicts engine_agrees / right_idea_wrong_order / playable_alternative /
@@ -529,7 +544,10 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
    (attacks along the line, `move_purpose`, `trade_value`, `check_plan` /
    `test_line`, profile diff) and comes back true / false / partly with
    evidence; the model words the critique from the verdicts. Bench: user
-   text in, expected verdicts out.
+   text in, expected verdicts out. First version done (`claims.rs`, D8;
+   tool `check_claims`, CLI `claims`, bench `verdicts`): deepseek 4/4,
+   glm 2/4 (runaway reasoning, skipped tool). Not yet: a page button
+   ("Why I played it", comes with play mode, step 4).
 4. **Play with the trainer** + **UI layouts** (done: the "coach" layout as
    default, "classic" in Settings; still to do: the play layout): Stockfish `UCI_LimitStrength`
    / `UCI_Elo` (or `Skill Level`) first; on a ? / ?? or a closed drift
