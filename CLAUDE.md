@@ -156,7 +156,12 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     structure: `plans::state` keys before → after the move → along the
     engine line (8 plies) = true / partly / false, direction by goal
     (strengths appear for mine, weaknesses for theirs, else disappear).
-    Per-claim errors become `unclear`, never fail the call.
+    develop: a knight or bishop off its starting square = true (partly
+    if it lands passive, `profile::PASSIVE_SQUARES`), castling = true, a
+    pawn move giving a bishop still at home more squares = partly, else
+    false (a piece moved again, queen/rook/king).
+    Per-claim errors become `unclear`, never fail the call (the tool also
+    reads claims one by one: a malformed one comes back `unreadable`).
   - `plan.rs` `check_plan`: matches plan moves to the engine line by
     `MoveKey` (piece + target square, or castling), so `Rd1` == `Rhd1`;
     verdicts engine_agrees / right_idea_wrong_order / playable_alternative /
@@ -247,6 +252,12 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     would show moves to come). `body[data-play]` hides the engine panel,
     eval graph, review and explain buttons. Saved to the library folder
     "Games played" at the first move, autosaved after.
+    Slow drift in play: `/api/play/judge` also returns `windows` (the
+    player's moves re-judged, cache hits, `drift::find_windows`); the page
+    pauses on a window overlapping none asked before (`S.play.asked`),
+    marks the stretch on its first move, and asks what the player was
+    doing: coach `mode: "why"` + `stretch` = `modes::drift_why_message`
+    (note mode "why drift"); only Answer / Continue, no take back.
     Languages: the page's English text is the key into `web/i18n/el.js`
     (missing = English); the static page is captured once at start, dynamic
     text goes through `t()`. Text the code writes is kept as data (review
@@ -572,9 +583,8 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
 4. **Play with the trainer** + **UI layouts** (done: the "coach" layout as
    default, "classic" in Settings; play: first version done, see web.rs
    in Layout — the play view is `body[data-play]`, not a separate layout.
-   Not yet: pausing on a closed drift window; a "development" claim kind
-   (players say "develop my knight", which fits no kind); `why` in `study`
-   and the bench; Elo below 1320 needs Maia, step 6): Stockfish `UCI_LimitStrength`
+   Done since: pause on slow drift, the `develop` claim. Not yet: `why`
+   in `study` and the bench; Elo below 1320 needs Maia, step 6): Stockfish `UCI_LimitStrength`
    / `UCI_Elo` (or `Skill Level`) first; on a ? / ?? or a closed drift
    window the game pauses and the coach asks "why did you play this, what
    are you trying to achieve?"; the answer goes through `check_claims`;

@@ -7,9 +7,10 @@ use crate::analysis::{AnalysisError, Analyzer, Verdict};
 use crate::features::{self, attackers};
 use crate::notation::{self, piece_name, side_name};
 use crate::plans;
+use crate::profile;
 use crate::purpose::{self, IdeaStatus};
 use crate::simplify::LITTLE_CP;
-use cozy_chess::{BitBoard, Board, Color, Move, Square};
+use cozy_chess::{get_bishop_moves, BitBoard, Board, Color, Move, Piece, Square};
 use serde::{Deserialize, Serialize};
 
 /// Plies of the engine's line after the move searched for a structure
@@ -34,6 +35,8 @@ pub enum Claim {
     /// "Next I play Rd1 and Rxd7": the mover's own follow-up moves, after
     /// the played move, without the opponent's replies.
     Plan { moves: String },
+    /// "It develops my knight / gets my pieces out" (see [`develop`]).
+    Develop,
     /// A positional goal (see [`Goal`]).
     Structure {
         goal: Goal,
@@ -199,6 +202,7 @@ impl Analyzer {
                     self.trade(before, &after, mv, &played, piece, for_piece)
                 }
                 Claim::Plan { moves } => self.follow_up(before, mv, moves),
+                Claim::Develop => Ok(develop(before, &after, mv, &played)),
                 Claim::Structure { goal, whose, at } => Ok(structure(
                     before,
                     &after,
@@ -625,6 +629,7 @@ fn describe(c: &Claim) -> (String, &'static str) {
         Claim::Prevent { opponent_move } => (format!("prevent {opponent_move}"), "prevent"),
         Claim::Trade { piece, for_piece } => (format!("trade {piece} for {for_piece}"), "trade"),
         Claim::Plan { moves } => (format!("follow up with {moves}"), "plan"),
+        Claim::Develop => ("develop a piece".to_string(), "develop"),
         Claim::Structure { goal, whose, at } => {
             let w = match whose {
                 Some(Whose::Mine) => " (mine)",
@@ -637,6 +642,96 @@ fn describe(c: &Claim) -> (String, &'static str) {
                 .unwrap_or_default();
             (format!("{}{at}{w}", goal.words()), "structure")
         }
+    }
+}
+
+/// The mover's knights and bishops still on their starting squares.
+fn at_home(board: &Board, c: Color) -> Vec<String> {
+    [Piece::Knight, Piece::Bishop]
+        .into_iter()
+        .flat_map(|p| board.colored_pieces(c, p) & profile::home_squares(c, p))
+        .map(|sq| features::describe(board, sq))
+        .collect()
+}
+
+/// "It develops a piece": true when a knight or bishop leaves its starting
+/// square (partly when it lands passive: `profile::PASSIVE_SQUARES` safe
+/// squares or fewer) and for castling (the rook comes out); partly for a
+/// pawn move that gives a bishop still at home more squares; otherwise
+/// false (a piece moved a second time, a queen, rook or king move).
+fn develop(before: &Board, after: &Board, mv: Move, played: &str) -> (Truth, String) {
+    let mover = before.side_to_move();
+    let home = at_home(after, mover);
+    let still = if home.is_empty() {
+        "all of its knights and bishops have left their starting squares".to_string()
+    } else {
+        format!("still at home: {}", home.join(", "))
+    };
+    let me = side_name(mover);
+    let piece = before.piece_on(mv.from);
+    if piece == Some(Piece::King) && before.color_on(mv.to) == Some(mover) {
+        return (
+            Truth::True,
+            format!("{played} castles: the rook comes into play and the king is tucked away ({me}: {still})."),
+        );
+    }
+    match piece {
+        Some(p @ (Piece::Knight | Piece::Bishop)) => {
+            let name = features::describe(before, mv.from);
+            if !profile::home_squares(mover, p).has(mv.from) {
+                return (
+                    Truth::False,
+                    format!("The {name} had already left its starting square: {played} moves it again ({me}: {still})."),
+                );
+            }
+            let safe = profile::safe_squares(after, mv.to, mover);
+            if safe <= profile::PASSIVE_SQUARES {
+                (
+                    Truth::Partly,
+                    format!(
+                        "{played} brings the {name} out, but on {} it is passive: {safe} safe {} to go to (not own-occupied, not attacked by an enemy pawn).",
+                        mv.to,
+                        if safe == 1 { "square" } else { "squares" }
+                    ),
+                )
+            } else {
+                (
+                    Truth::True,
+                    format!("{played} takes the {name} off its starting square; on {} it has {safe} safe squares ({me}: {still}).", mv.to),
+                )
+            }
+        }
+        Some(Piece::Pawn) => {
+            let own = |b: &Board| b.colors(mover);
+            let freed: Vec<String> = (before.colored_pieces(mover, Piece::Bishop)
+                & profile::home_squares(mover, Piece::Bishop))
+            .into_iter()
+            .filter_map(|sq| {
+                let n = |b: &Board| (get_bishop_moves(sq, b.occupied()) & !own(b)).len();
+                let (was, now) = (n(before), n(after));
+                (now > was)
+                    .then(|| format!("{} ({was} → {now} squares)", features::describe(before, sq)))
+            })
+            .collect();
+            if freed.is_empty() {
+                (
+                    Truth::False,
+                    format!("{played} is a pawn move and opens no line for a bishop still at home ({me}: {still})."),
+                )
+            } else {
+                (
+                    Truth::Partly,
+                    format!(
+                        "{played} develops nothing itself, but opens a line for the {}; the development comes with that bishop's move.",
+                        freed.join(" and ")
+                    ),
+                )
+            }
+        }
+        _ => (
+            Truth::False,
+            format!("{played} moves no knight or bishop off its starting square ({me}: {still})."),
+        ),
     }
 }
 
@@ -782,6 +877,53 @@ mod tests {
         assert_eq!(sq("the queen on d8").as_deref(), Some("d8"));
         assert_eq!(sq("the knight").as_deref(), None);
         assert_eq!(sq("bad bishop").as_deref(), None);
+    }
+
+    fn develop_after(fen: &str, san: &str) -> (Truth, String) {
+        let b = board(fen);
+        let mv = notation::parse_move(&b, san).unwrap();
+        let mut after = b.clone();
+        after.play(mv);
+        develop(&b, &after, mv, &notation::format_line(&b, &[mv]))
+    }
+
+    const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    // 1. e4 e5 2. Nf3 Nc6
+    const ITALIAN: &str = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
+
+    #[test]
+    fn developing_a_minor_piece_is_true_and_to_the_rim_partly() {
+        let (t, e) = develop_after(ITALIAN, "Bc4");
+        assert_eq!(t, Truth::True, "{e}");
+        assert!(e.contains("still at home: Nb1, Bc1"), "{e}");
+        // On h3 the knight has g1, f4 and g5.
+        assert_eq!(develop_after(START, "Nh3").0, Truth::True);
+        // White's pawns e4 and g4 take f5 away: Nh6 has g8 and g4 only.
+        let (t, e) = develop_after(
+            "rnbqkbnr/pppppppp/8/8/4P1P1/8/PPPP1P1P/RNBQKBNR b KQkq - 0 2",
+            "Nh6",
+        );
+        assert_eq!(t, Truth::Partly, "{e}");
+        assert!(e.contains("passive"), "{e}");
+    }
+
+    #[test]
+    fn moving_a_developed_piece_again_or_a_queen_is_not_development() {
+        let (t, e) = develop_after(ITALIAN, "Ng5");
+        assert_eq!(t, Truth::False, "{e}");
+        assert!(e.contains("Nf3 had already left"), "{e}");
+        assert_eq!(develop_after(ITALIAN, "Qe2").0, Truth::False);
+    }
+
+    #[test]
+    fn castling_is_development_and_a_pawn_move_may_free_a_bishop() {
+        // 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5
+        let b = "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4";
+        assert_eq!(develop_after(b, "O-O").0, Truth::True);
+        let (t, e) = develop_after(START, "e4");
+        assert_eq!(t, Truth::Partly, "{e}");
+        assert!(e.contains("Bf1"), "{e}");
+        assert_eq!(develop_after(START, "a3").0, Truth::False);
     }
 
     #[test]

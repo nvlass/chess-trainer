@@ -302,4 +302,8 @@ export default {
   "You won ({why})!": "Κερδίσατε ({why})!",
   "You lost ({why}).": "Χάσατε ({why}).",
   "Review game shows all your mistakes; the coach can explain them.": "Η «Αξιολόγηση παρτίδας» δείχνει όλα τα λάθη σας· ο προπονητής μπορεί να τα εξηγήσει.",
+  "Why {from} – {to}?": "Γιατί {from} – {to};",
+  "Your moves {from} – {to} were each fine, but together they lost {loss} pawns. What were you trying to do over these moves? Answer below, or continue.": "Οι κινήσεις σας {from} – {to} ήταν καθεμία εντάξει, αλλά μαζί έχασαν {loss} πιόνια. Τι προσπαθούσατε να κάνετε με αυτές τις κινήσεις; Απαντήστε παρακάτω, ή συνεχίστε.",
+  "What was your plan over these moves?": "Ποιο ήταν το σχέδιό σας σε αυτές τις κινήσεις;",
+  "Continue when you are ready.": "Συνεχίστε όταν είστε έτοιμοι.",
 }

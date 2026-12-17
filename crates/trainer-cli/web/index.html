@@ -1260,17 +1260,18 @@ function setBusy(b) {
 // `opts` (Explain all): `at` = the marked move, or `stretch` = {from, to, node};
 // `fresh` = answer in a new conversation; `signal` cancels.
 async function coach(mode, side, opts = {}) {
-  const auto = !!(opts.at || opts.stretch || opts.summary)
+  const auto = !!(opts.at || (opts.stretch && mode !== "why") || opts.summary)
   const text = auto ? "" : $("question").value.trim()
   if ((mode === "ask" || mode === "plan" || mode === "why") && !text) { $("question").focus(); return }
   const target = opts.at || opts.node || S.cur
-  const st = mode === "drift" ? opts.stretch || currentStretch() : null
+  const st = mode === "drift" ? opts.stretch || currentStretch() : mode === "why" ? opts.stretch || null : null
   const main = mainLine()
   const label = {ask: t("Ask"), plan: t("Check my plan"),
                  explore: t(side === "white" ? "What's good for White?" : "What's good for Black?"),
                  plans: t(side === "white" ? "Plans for White" : "Plans for Black"),
                  mistake: mode === "mistake" ? t("Explain {move}", {move: moveName(target)}) : "",
-                 why: mode === "why" ? t("Why {move}?", {move: moveName(target)}) : "",
+                 why: mode !== "why" ? "" : st ? t("Why {from} – {to}?", {from: plainMoveName(main[st.from]), to: plainMoveName(main[st.to])})
+                   : t("Why {move}?", {move: moveName(target)}),
                  drift: st ? t("Explain {from} – {to}", {from: plainMoveName(main[st.from]), to: plainMoveName(main[st.to])}) : "",
                  summary: t("Key moments")}[mode]
   const u = document.createElement("div"); u.className = "msg user"
@@ -1303,7 +1304,7 @@ async function coach(mode, side, opts = {}) {
     body = {...body, moves, game_moves: moves.length, summary: opts.summary, fresh: true}
     at = S.root
   }
-  if (mode === "drift") {
+  if (mode === "drift" || (mode === "why" && st)) {
     // The stretch's game moves up to its last move; the answer goes on its first move.
     if (!st) { if (!auto) setBusy(false); return false }
     const moves = main.slice(0, st.to + 1).map(n => n.uci)
@@ -1333,7 +1334,7 @@ async function coach(mode, side, opts = {}) {
         showSpent(data.spent_usd, data.spent_incomplete)
         if (!data.empty && answer.trim()) {
           ok = true
-          at.notes.push({model: data.model, mode: mode === "explore" || mode === "plans" ? `${mode} ${side}` : mode,
+          at.notes.push({model: data.model, mode: mode === "explore" || mode === "plans" ? `${mode} ${side}` : mode === "why" && st ? "why drift" : mode,
                          question: mode === "mistake" || mode === "drift" ? [label, text].filter(Boolean).join(": ") : mode === "summary" ? "" : text, answer})
           renderMoves(); markDirty()
         }
@@ -1388,7 +1389,7 @@ function startPlay(o) {
                      ["White", side === "white" ? t("You") : trainer], ["Black", side === "black" ? t("You") : trainer]]})
   S.game.title = `${S.game.headers[2][1]} – ${S.game.headers[3][1]}`
   $("gameTitle").textContent = S.game.title
-  S.play = {side, elo: o.elo, pause: o.pause, thinking: false, pending: null, over: false, head: S.root, lines: []}
+  S.play = {side, elo: o.elo, pause: o.pause, thinking: false, pending: null, over: false, head: S.root, lines: [], asked: []}
   document.body.dataset.play = "on"
   $("playBar").hidden = false
   $("question").dataset.ph = $("question").dataset.ph || $("question").placeholder
@@ -1423,6 +1424,26 @@ async function playerMoved(n) {
     }
     n.review = d.review
     if (d.line?.length) p.lines.push([n.parent, d.line])
+    // Slow drift: a stretch of the player's moves, none marked, that
+    // together lost a lot (drift.rs). Asked about once: a later, shifted
+    // window overlapping it is the same stretch.
+    const w = (d.windows || []).find(w => !p.asked.some(([a, b]) => w.first_ply <= b && a <= w.last_ply))
+    if (w && !d.outcome) {
+      const main = mainLine()
+      main[w.first_ply - 1].stretch = {moves: w.moves, loss: w.loss_pawns}
+      p.asked.push([w.first_ply, w.last_ply])
+      markDirty(); renderMoves()
+      if (p.pause) {
+        const st = {from: w.first_ply - 1, to: w.last_ply - 1, node: main[w.first_ply - 1]}
+        p.pending = {node: n, reply: r, stretch: st}
+        playStatus(t("Your moves {from} – {to} were each fine, but together they lost {loss} pawns. What were you trying to do over these moves? Answer below, or continue.",
+                     {from: plainMoveName(main[st.from]), to: plainMoveName(main[st.to]), loss: w.loss_pawns.toFixed(2)}), true)
+        $("btnTakeBack").hidden = true
+        $("question").placeholder = t("What was your plan over these moves?")
+        $("question").focus()
+        return
+      }
+    }
   }
   applyReply(n, r)
 }
@@ -1486,7 +1507,7 @@ function resolvePause(takeBack) {
   p.pending = null
   $("question").placeholder = t($("question").dataset.ph)
   const n = pend.node
-  n.review = pend.review
+  if (pend.review) n.review = pend.review
   if (pend.line?.length) p.lines.push([n.parent, pend.line])
   if (takeBack) {
     // The move stays, with its mark and the coach's answer, until the
@@ -1502,8 +1523,11 @@ $("btnContinue").onclick = () => resolvePause(false)
 $("btnWhy").onclick = async () => {
   const pend = S.play?.pending
   if (!pend) return
-  await coach("why", null, {node: pend.node})
-  if (S.play?.pending) playStatus(t("Take it back and play again, or continue."), true)
+  await coach("why", null, pend.stretch ? {node: pend.stretch.node, stretch: pend.stretch} : {node: pend.node})
+  if (S.play?.pending) {
+    playStatus(t(S.play.pending.stretch ? "Continue when you are ready." : "Take it back and play again, or continue."), true)
+    if (S.play.pending.stretch) $("btnTakeBack").hidden = true
+  }
 }
 $("btnResign").onclick = () => {
   if (!S.play || S.play.over) return
@@ -1520,7 +1544,7 @@ function explained(n, mode) {
 function explainItems() {
   const main = mainLine(), out = []
   main.forEach((n, i) => { if ((n.nags.includes(2) || n.nags.includes(4)) && !explained(n, "mistake") && !explained(n, "why")) out.push({i, mode: "mistake", at: n}) })
-  for (const st of stretches(main)) if (!explained(st.node, "drift")) out.push({i: st.from, mode: "drift", stretch: st})
+  for (const st of stretches(main)) if (!explained(st.node, "drift") && !explained(st.node, "why drift")) out.push({i: st.from, mode: "drift", stretch: st})
   return out.sort((a, b) => a.i - b.i)
 }
 function updateExplainAll() {
@@ -1559,11 +1583,11 @@ $("btnExplainAll").onclick = explainAll
 // --- key moments -------------------------------------------------------------
 // The explanations saved on the main line, in game order: a note from this
 // session, or one loaded back as a comment "Coach (…), mistake: "…": text".
-const SAVED_NOTE = /Coach(?: \(([^)]*)\))?, (mistake|why|drift): "[^"]*": ([\s\S]*?)(?=\s*Coach(?: \([^)]*\))?, |$)/g
+const SAVED_NOTE = /Coach(?: \(([^)]*)\))?, (mistake|why drift|why|drift): "[^"]*": ([\s\S]*?)(?=\s*Coach(?: \([^)]*\))?, |$)/g
 function savedExplanations(n) {
   // "why" (play: the player's reasons checked) explains the mistake too.
-  const kind = k => k === "why" ? "mistake" : k
-  const out = n.notes.filter(x => ["mistake", "why", "drift"].includes(x.mode)).map(x => ({kind: kind(x.mode), text: x.answer}))
+  const kind = k => k === "why" ? "mistake" : k === "why drift" ? "drift" : k
+  const out = n.notes.filter(x => ["mistake", "why", "why drift", "drift"].includes(x.mode)).map(x => ({kind: kind(x.mode), text: x.answer}))
   for (const m of (n.comment || "").matchAll(SAVED_NOTE)) out.push({kind: kind(m[2]), text: m[3].trim()})
   return out
 }

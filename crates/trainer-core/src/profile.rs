@@ -214,7 +214,7 @@ fn outposts(board: &Board, c: Color) -> Vec<Outpost> {
     out
 }
 
-fn home_squares(c: Color, piece: Piece) -> BitBoard {
+pub(crate) fn home_squares(c: Color, piece: Piece) -> BitBoard {
     let rank = if c == Color::White {
         Rank::First
     } else {
@@ -230,20 +230,29 @@ fn home_squares(c: Color, piece: Piece) -> BitBoard {
     })
 }
 
-fn passive_pieces(board: &Board, c: Color) -> Vec<PassivePiece> {
+/// A minor piece is passive with this many safe squares or fewer.
+pub(crate) const PASSIVE_SQUARES: u32 = 2;
+
+/// Squares the knight or bishop of `c` on `sq` can move to that are neither
+/// own-occupied nor attacked by an enemy pawn.
+pub(crate) fn safe_squares(board: &Board, sq: Square, c: Color) -> u32 {
     let blocked = board.colors(c) | pawn_attacks_of(board, !c);
+    let moves = match board.piece_on(sq) {
+        Some(Piece::Knight) => get_knight_moves(sq),
+        _ => get_bishop_moves(sq, board.occupied()),
+    };
+    (moves & !blocked).len()
+}
+
+fn passive_pieces(board: &Board, c: Color) -> Vec<PassivePiece> {
     let mut out = Vec::new();
     for piece in [Piece::Knight, Piece::Bishop] {
         for sq in board.colored_pieces(c, piece) {
             if home_squares(c, piece).has(sq) {
                 continue;
             }
-            let moves = match piece {
-                Piece::Knight => get_knight_moves(sq),
-                _ => get_bishop_moves(sq, board.occupied()),
-            };
-            let safe = (moves & !blocked).len();
-            if safe <= 2 {
+            let safe = safe_squares(board, sq, c);
+            if safe <= PASSIVE_SQUARES {
                 out.push(PassivePiece {
                     piece: describe(board, sq),
                     safe_squares: safe,

@@ -1254,7 +1254,10 @@ async fn play_reply(State(app): State<Shared>, Json(r): Json<PlayReq>) -> Respon
 }
 
 /// The player's last move judged like a review entry (`review_entry`), plus
-/// `outcome`; the page pauses the game on `?` and `??`.
+/// `outcome` and `windows`: the player's slow-drift stretches so far
+/// (`drift::find_windows` over all their moves; the earlier judgements come
+/// from the analyzer's cache). The page pauses on `?` / `??` and on a new
+/// stretch.
 async fn play_judge(State(app): State<Shared>, Json(r): Json<PlayReq>) -> Response {
     let (start, moves, _) = match game_path(&r.start_fen, &r.moves) {
         Ok(p) => p,
@@ -1280,6 +1283,28 @@ async fn play_judge(State(app): State<Shared>, Json(r): Json<PlayReq>) -> Respon
             Err(e) => return Err(e.to_string()),
         };
         e["outcome"] = json!(outcome);
+        let side = before.side_to_move();
+        let mut entries = Vec::new();
+        let mut b = start.clone();
+        for (i, &m) in moves.iter().enumerate() {
+            if b.side_to_move() == side {
+                if let Ok(j) = app.engine().judge_move(&b, m) {
+                    entries.push(trainer_core::analysis::GameReviewEntry {
+                        ply: i + 1,
+                        move_number: String::new(),
+                        judgement: j,
+                    });
+                }
+            }
+            b.play(m);
+        }
+        e["windows"] = drift::find_windows(&drift::side_losses(&entries, side))
+            .iter()
+            .map(|w| {
+                json!({"first_ply": w.first_ply, "last_ply": w.last_ply, "moves": w.moves,
+                       "loss_pawns": w.loss_cp as f64 / 100.0})
+            })
+            .collect();
         Ok(e)
     })
     .await;
@@ -1393,7 +1418,8 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
         (before, mv)
     });
     let why = r.mode == "why";
-    let explain = r.mode == "mistake" || why;
+    // "why" with a stretch: the player's reasons for a slow drift (play).
+    let explain = r.mode == "mistake" || (why && r.stretch.is_none());
     if why && r.text.trim().is_empty() {
         return bad("why needs the player's answer");
     }
@@ -1416,7 +1442,7 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
     } else {
         None
     };
-    let stretch = if r.mode == "drift" {
+    let stretch = if r.mode == "drift" || (why && r.stretch.is_some()) {
         match r.stretch {
             Some([a, b]) if a >= 1 && b >= a && b <= moves.len() && (b - a) % 2 == 0 => {
                 Some((start.clone(), moves.clone(), a, b))
@@ -1553,7 +1579,11 @@ fn run_coach(
             let r = engine()
                 .drift_report(start, moves, *a, *b)
                 .map_err(|e| e.to_string())?;
-            modes::drift_message(ctx, &r, text)
+            if why {
+                modes::drift_why_message(ctx, &r, text)
+            } else {
+                modes::drift_message(ctx, &r, text)
+            }
         }
         (_, Some((before, mv))) => {
             send(tx, "status", json!({"message": "classifying the move…"}));

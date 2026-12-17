@@ -226,7 +226,11 @@ asks why you played it. Answer in your own words: each idea you name
 ("attack b7", "stop ...Nb4", "trade my bad bishop") is checked against the
 engine, and the coach tells you what held, what did not, and what was
 better. Then take the move back (it stays as a variation, with the answer)
-or continue. The game is saved in the library under "Games played"; when
+or continue. When several of your moves in a row each lose a little and
+together give away a lot (slow drift), the game stops too and the coach
+asks what you were trying to do over those moves, then compares your
+answer with what the moves did and what the engine wanted.
+The game is saved in the library under "Games played"; when
 it ends, the engine's better lines are added as variations, and *Review
 game* marks the rest.
 
@@ -369,7 +373,7 @@ Next (0.3.0):
       reason ("...Bb4 is a blunder after a3, but it was never a threat")
 - [x] Play against the trainer at a chosen strength; after a mistake the
       coach asks what you were trying to do and judges the answer (first
-      version: stops on `?` and `??`, not yet on slow drift)
+      version: stops on `?`, `??` and slow drift)
 - [x] Coach beside the board as the default layout, the old one in
       Settings
 - [ ] A layout for playing

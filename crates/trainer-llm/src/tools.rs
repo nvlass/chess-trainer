@@ -109,7 +109,7 @@ pub fn specs() -> Vec<ToolSpec> {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "kind": {"type": "string", "enum": ["attack", "defend", "prevent", "trade", "plan", "structure"]},
+                                "kind": {"type": "string", "enum": ["attack", "defend", "prevent", "trade", "plan", "develop", "structure"], "description": "develop: \"develop my knight\", \"get my pieces out\", \"castle to bring the rook\"; needs no other field."},
                                 "target": {"type": "string", "description": "attack/defend: the square, e.g. \"f7\" (for a piece: its square)."},
                                 "opponent_move": {"type": "string", "description": "prevent: the opponent's move (SAN) the move is meant to stop, e.g. \"Nb4\"."},
                                 "piece": {"type": "string", "description": "trade: square of the mover's piece to give, e.g. \"d3\" (before the move, if the move itself is the capture: g5 for Bxf6)."},

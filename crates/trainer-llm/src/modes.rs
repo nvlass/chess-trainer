@@ -351,6 +351,45 @@ pub fn drift_instructions(r: &trainer_core::drift::DriftReport) -> String {
     )
 }
 
+/// "What were you doing over these moves?" (play mode, after a stretch of
+/// slow drift): the player's own account set against what the moves did
+/// and what the engine wanted.
+pub fn drift_why_instructions(r: &trainer_core::drift::DriftReport) -> String {
+    let side = side_of(r.side);
+    format!(
+        "Mode: WHAT WERE YOU DOING: the player ({side}) played {moves}. No single move was a \
+         mistake, but together they gave away {loss:.2} pawns. The coach asked what they were \
+         trying to do over these moves; their answer is below.\n\
+         1. Compare what they say with what the moves did: played_plan (piece routes, regions, \
+         pawn moves) and played_line_in_words. Say plainly where it matches and where it does not.\n\
+         2. What the engine wanted from the same position: engine_line, engine_plan, \
+         engine_line_in_words and comparison_text.\n\
+         3. Why the engine's way is better — only from these facts (the lines, \
+         opponent_threat_at_start, the evals). If they do not show why, say the engine prefers it \
+         by this much; do not invent reasons.\n\
+         If the player names a concrete idea (an attack, a trade, a follow-up), you may check it \
+         with check_claims on the stretch's last move (omit `move`). Speak to the player as \
+         \"you\". Never state a move, capture, threat or evaluation that is not in this analysis \
+         or a tool result. Be brief and plain: at most about 250 words.",
+        moves = r.played_moves,
+        loss = r.window.loss_cp as f64 / 100.0,
+    )
+}
+
+/// The user turn for "what were you doing over these moves?".
+pub fn drift_why_message(
+    context: &str,
+    r: &trainer_core::drift::DriftReport,
+    user_text: &str,
+) -> String {
+    let json = serde_json::to_string(r).unwrap_or_default();
+    format!(
+        "{context}\n{}\n\nPre-computed analysis (from the engine and code, trust it):\n{json}\n\n\
+         The player's answer: {user_text}\n",
+        drift_why_instructions(r)
+    )
+}
+
 /// The user turn for "explain this stretch".
 pub fn drift_message(
     context: &str,
