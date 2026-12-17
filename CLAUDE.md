@@ -562,8 +562,36 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
    from `candidate_plans` over MultiPV candidates / null-move ideas, grouped by
    plan and graded by eval loss, never invented by the model; the user
    picks one and explains why. Positions: review marks and drift windows.
+
+   **Idea (user, 2026-12-17, not scheduled yet): "Who is better?"** — a
+   positional-judgement drill, a third Q&A form. Positions from the
+   library or a PGN file/database the user supplies (Lichess dumps are
+   CC0); the engine picks them, the user answers White / Black / equal
+   (maybe also slight / clear / winning) and optionally why; the coach
+   explains from tools and says plainly when the user was wrong.
+   The interesting case: material equal or nearly (±1 pawn) but eval
+   ±3…±5, *not* from a tactic. Also, smaller sets: down material but
+   better (compensation), up material but worse; and controls near 0.00
+   so "equal" is a real answer.
+   Selection, all in code: middlegame (ply range + non-pawn material);
+   quiet (`simplify::not_quiet`: no check, no loose piece); eval stable
+   across depths (e.g. 12 vs 20, same bucket); "not from captures" =
+   material along the PV settles within ±1 pawn over ~10 plies
+   (`mistakes.rs` `settled_len` logic), so the edge is positional. Built
+   in the background with progress like the review; stored as a set file
+   in the data dir with the source game and the precomputed facts.
+   Explanation bundle: eval (with words), `position_profile` facts for
+   both sides, `candidate_plans` (precompute: ~35 s each), threats, and
+   the PV's material in words to show nothing is won by force. The user's
+   "why" goes through `check_claims`. Bench mode with expected sides.
+   Open: answer buckets; how many positions per game; score/history.
 6. Maia via lc0 (separate GPL process; check the Maia weights' licence
    before offering a download), then the opening book.
+
+Before releasing 0.3.0: evaluate every "first version" above
+(`position_profile`, `candidate_plans`, `trade_value` / `pawn_ending`,
+`check_claims`) on the bench and on real games (the user's library, a few
+master games), and update them where the results show gaps.
 
 Opening book design (step 6):
 - **Opening book** — a separate resource in the data dir, not embedded;
