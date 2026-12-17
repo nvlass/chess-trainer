@@ -22,6 +22,8 @@ pub enum EngineError {
     Io(#[from] std::io::Error),
     #[error("engine closed its output unexpectedly")]
     Closed,
+    #[error("the engine answered with a move that is not legal here: '{0}'")]
+    BadMove(String),
     #[error("no UCI engine found; install Stockfish or set CHESS_TRAINER_ENGINE")]
     NotFound,
 }
@@ -153,8 +155,14 @@ pub struct Engine {
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     pub name: String,
+    /// The executable, so a second engine (the opponent in play) can be started.
+    pub path: PathBuf,
     multipv: usize,
 }
+
+/// Stockfish's `UCI_Elo` range (16–19); below it only Maia plays human-like.
+pub const MIN_ELO: u32 = 1320;
+pub const MAX_ELO: u32 = 3190;
 
 /// Look for an engine: `$CHESS_TRAINER_ENGINE`, then `stockfish` on PATH,
 /// then a few common install locations.
@@ -213,6 +221,7 @@ impl Engine {
             stdin,
             stdout,
             name: String::new(),
+            path: path.to_path_buf(),
             multipv: 1,
         };
         e.send("uci")?;
@@ -257,6 +266,53 @@ impl Engine {
     pub fn new_game(&mut self) -> Result<(), EngineError> {
         self.send("ucinewgame")?;
         self.ready()
+    }
+
+    /// Play at about `elo` (clamped to [`MIN_ELO`, `MAX_ELO`]), or at full
+    /// strength with `None`.
+    pub fn set_elo(&mut self, elo: Option<u32>) -> Result<(), EngineError> {
+        match elo {
+            Some(e) => {
+                self.set_option("UCI_LimitStrength", "true")?;
+                self.set_option("UCI_Elo", &e.clamp(MIN_ELO, MAX_ELO).to_string())
+            }
+            None => self.set_option("UCI_LimitStrength", "false"),
+        }
+    }
+
+    /// The engine's move in a game: the position is sent as `start` plus
+    /// `moves` so repetitions count, and the move is `bestmove` — with a
+    /// strength limit, often not the first move of the reported line.
+    pub fn best_move(
+        &mut self,
+        start: &Board,
+        moves: &[Move],
+        limit: Limit,
+    ) -> Result<Move, EngineError> {
+        if self.multipv != 1 {
+            self.set_option("MultiPV", "1")?;
+            self.multipv = 1;
+        }
+        let mut b = start.clone();
+        let mut cmd = format!("position fen {start}");
+        if !moves.is_empty() {
+            cmd.push_str(" moves");
+        }
+        for &m in moves {
+            cmd.push(' ');
+            cmd.push_str(&notation::uci(&b, m));
+            b.play(m);
+        }
+        self.send(&cmd)?;
+        self.send(&limit.go())?;
+        loop {
+            let line = self.read_line()?;
+            if let Some(rest) = line.trim().strip_prefix("bestmove") {
+                let uci = rest.split_whitespace().next().unwrap_or("");
+                return notation::parse_uci(&b, uci)
+                    .map_err(|_| EngineError::BadMove(uci.to_string()));
+            }
+        }
     }
 
     /// Analyse `board` and return up to `multipv` lines, best first.

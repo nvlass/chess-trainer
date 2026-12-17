@@ -47,6 +47,9 @@ struct App {
     spent: Mutex<(f64, bool)>,
     /// Interface and answer language: `--lang`, else the saved setting.
     lang: Mutex<Lang>,
+    /// The trainer's side in play: a second engine process with a strength
+    /// limit, so the analyzer keeps full strength; started on first use.
+    opponent: Mutex<Option<(Engine, Option<u32>)>>,
 }
 
 type Shared = Arc<App>;
@@ -181,6 +184,7 @@ pub fn serve(
         engine_name: Mutex::new(engine_name),
         install: Mutex::new(InstallState::default()),
         spent: Mutex::new((0.0, false)),
+        opponent: Mutex::new(None),
     });
     let router = Router::new()
         .route("/", get(|| async { serve_asset("index.html") }))
@@ -198,6 +202,8 @@ pub fn serve(
         .route("/api/coach", post(coach))
         .route("/api/explain/estimate", post(explain_estimate))
         .route("/api/review", post(review))
+        .route("/api/play/reply", post(play_reply))
+        .route("/api/play/judge", post(play_judge))
         .route("/api/forget", post(forget))
         .route("/api/models", get(models))
         .route("/api/model", post(set_model))
@@ -1045,7 +1051,7 @@ struct CoachReq {
     game_moves: Option<usize>,
     #[serde(default)]
     title: Option<String>,
-    /// `ask`, `plan`, `explore`, `plans`, `mistake`, `drift`, `summary`.
+    /// `ask`, `plan`, `explore`, `plans`, `mistake`, `why`, `drift`, `summary`.
     mode: String,
     /// For explore and plans: `white` / `black`; default the side to move.
     #[serde(default)]
@@ -1171,6 +1177,119 @@ fn review_entry(board: &Board, ply: usize, j: &trainer_core::analysis::MoveJudge
     })
 }
 
+#[derive(Deserialize)]
+struct PlayReq {
+    start_fen: String,
+    /// The game so far, UCI.
+    moves: Vec<String>,
+    /// The trainer's strength; none = full strength.
+    #[serde(default)]
+    elo: Option<u32>,
+}
+
+/// Thinking time per trainer move: `UCI_Elo` is calibrated at longer time
+/// controls, so this mostly makes it a little weaker still.
+const PLAY_MOVE_MS: u64 = 700;
+
+fn game_path(
+    start_fen: &str,
+    uci: &[String],
+) -> Result<(Board, Vec<cozy_chess::Move>, Board), String> {
+    let start = parse_fen(start_fen)?;
+    let mut b = start.clone();
+    let mut moves = Vec::new();
+    for u in uci {
+        let m = notation::parse_uci(&b, u).map_err(|e| e.to_string())?;
+        moves.push(m);
+        b.play(m);
+    }
+    Ok((start, moves, b))
+}
+
+/// The trainer's move: `{uci, san, fen_after, outcome}` (outcome after the
+/// move, null while the game goes on), or `{outcome}` if the game is over.
+async fn play_reply(State(app): State<Shared>, Json(r): Json<PlayReq>) -> Response {
+    let (start, moves, board) = match game_path(&r.start_fen, &r.moves) {
+        Ok(p) => p,
+        Err(e) => return bad(e),
+    };
+    if let Some(o) = trainer_core::game::outcome(&start, &moves) {
+        return Json(json!({ "outcome": o })).into_response();
+    }
+    let Some(path) = lock(&app.analyzer)
+        .as_ref()
+        .map(|a| a.engine_path().to_path_buf())
+    else {
+        return bad(NO_ENGINE);
+    };
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let mut slot = lock(&app.opponent);
+        if slot.is_none() {
+            *slot = Some((Engine::start(&path).map_err(|e| e.to_string())?, None));
+        }
+        let (engine, elo) = slot.as_mut().expect("just set");
+        if *elo != r.elo {
+            engine.set_elo(r.elo).map_err(|e| e.to_string())?;
+            *elo = r.elo;
+        }
+        let mv = engine
+            .best_move(&start, &moves, Limit::MoveTimeMs(PLAY_MOVE_MS))
+            .map_err(|e| e.to_string())?;
+        let mut after = board.clone();
+        after.play(mv);
+        let mut all = moves;
+        all.push(mv);
+        Ok(json!({
+            "uci": notation::uci(&board, mv), "san": notation::san(&board, mv),
+            "fen_after": after.to_string(),
+            "outcome": trainer_core::game::outcome(&start, &all),
+        }))
+    })
+    .await;
+    match res {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => bad(e),
+        Err(e) => bad(e),
+    }
+}
+
+/// The player's last move judged like a review entry (`review_entry`), plus
+/// `outcome`; the page pauses the game on `?` and `??`.
+async fn play_judge(State(app): State<Shared>, Json(r): Json<PlayReq>) -> Response {
+    let (start, moves, _) = match game_path(&r.start_fen, &r.moves) {
+        Ok(p) => p,
+        Err(e) => return bad(e),
+    };
+    let Some(&mv) = moves.last() else {
+        return bad("no move to judge");
+    };
+    if !app.has_engine() {
+        return bad(NO_ENGINE);
+    }
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let mut before = start.clone();
+        for &m in &moves[..moves.len() - 1] {
+            before.play(m);
+        }
+        let outcome = trainer_core::game::outcome(&start, &moves);
+        let mut e = match app.engine().judge_move(&before, mv) {
+            Ok(j) => review_entry(&before, moves.len(), &j),
+            Err(trainer_core::analysis::AnalysisError::GameOver) if outcome.is_some() => {
+                json!({"ply": moves.len(), "played": notation::san(&before, mv), "nag": null})
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        e["outcome"] = json!(outcome);
+        Ok(e)
+    })
+    .await;
+    match res {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => bad(e),
+        Err(e) => bad(e),
+    }
+}
+
 /// Judges every main-line move, streamed as server-sent events: `move` per
 /// ply, then `done` (or `error`). The engine is locked one move at a time,
 /// so the engine panel and the coach keep working; closing the request
@@ -1273,7 +1392,11 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
         }
         (before, mv)
     });
-    let explain = r.mode == "mistake";
+    let why = r.mode == "why";
+    let explain = r.mode == "mistake" || why;
+    if why && r.text.trim().is_empty() {
+        return bad("why needs the player's answer");
+    }
     let summary = if r.mode == "summary" {
         if r.summary.is_empty() {
             return bad("summary needs saved explanations: use Explain or Explain all first");
@@ -1307,7 +1430,7 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
         return bad("explain needs a move: step to the move first");
     }
     let mode = match r.mode.as_str() {
-        "ask" | "mistake" | "drift" | "summary" => None,
+        "ask" | "mistake" | "why" | "drift" | "summary" => None,
         "plan" => Some(Mode::CheckPlan),
         "explore" => Some(Mode::Explore(match r.side.as_deref() {
             Some("white") => cozy_chess::Color::White,
@@ -1336,6 +1459,7 @@ async fn coach(State(app): State<Shared>, Json(r): Json<CoachReq>) -> Response {
             last,
             mode,
             explain,
+            why,
             stretch,
             // The summary never carries the conversation and calls no tools.
             fresh: r.fresh || summary.is_some(),
@@ -1361,6 +1485,8 @@ struct Job {
     mode: Option<Mode>,
     /// "Explain this move" (the last move).
     explain: bool,
+    /// With `explain`: the player's reasons for it, checked (play mode).
+    why: bool,
     stretch: Option<Stretch>,
     fresh: bool,
     summary: Option<Vec<modes::SummaryItem>>,
@@ -1378,6 +1504,7 @@ fn run_coach(
         last,
         mode,
         explain,
+        why,
         stretch,
         fresh,
         summary,
@@ -1431,7 +1558,11 @@ fn run_coach(
         (_, Some((before, mv))) => {
             send(tx, "status", json!({"message": "classifying the move…"}));
             let b = modes::mistake_bundle(&mut engine(), before, *mv)?;
-            modes::mistake_message(ctx, &b, text)
+            if why {
+                modes::why_message(ctx, &b, text)
+            } else {
+                modes::mistake_message(ctx, &b, text)
+            }
         }
         (None, None) => format!("{ctx}\nQuestion: {text}"),
         (Some(m), None) => {
@@ -1450,7 +1581,9 @@ fn run_coach(
     let before = s.usage;
     let mut rec = crate::coach_log::Recorder::new(
         "serve",
-        &if mistake.is_some() {
+        &if why {
+            "why".to_string()
+        } else if mistake.is_some() {
             "mistake".to_string()
         } else if stretch.is_some() {
             "drift".to_string()

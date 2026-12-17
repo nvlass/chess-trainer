@@ -68,7 +68,13 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     move). `write_game`: Seven Tag Roster first, `SetUp`/`FEN` for custom
     starts, `}` in comments replaced, wrapped at 80; round-trip tested.
   - `engine.rs` sync UCI client; `Score` is side-to-move POV; bound
-    (`lowerbound`/`upperbound`) info lines are ignored.
+    (`lowerbound`/`upperbound`) info lines are ignored. Play: `set_elo`
+    (`UCI_LimitStrength` + `UCI_Elo`, 1320–3190 in SF 16–19) and
+    `best_move` (`position fen … moves …` so repetitions count; reads
+    `bestmove`, which with a strength limit is often not the PV's first move).
+  - `game.rs` `outcome(start, moves)`: checkmate, stalemate, fifty moves,
+    threefold repetition (`same_position` over the history), insufficient
+    material; draws end the game without a claim.
   - `features.rs` static facts (no evaluation). `changes`: pins and loose
     pieces a move created or removed, each judged worse/better for the
     mover — the explain-mistake bundle sends these instead of raw
@@ -226,6 +232,21 @@ then common install paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`).
     better line as `/api/pgn`-shaped plies, 8 plies max) one engine lock per
     move; the page merges them into the tree (re-review replaces its own
     mark and NAG) and draws the eval graph.
+    Play (header "Play", `S.play` in the page): `/api/play/reply` = the
+    trainer's move from a second engine process (`App::opponent`, started
+    on first use from the analyzer's engine path, `set_elo` per request,
+    `PLAY_MOVE_MS`), so the analyzer keeps full strength;
+    `/api/play/judge` = the player's last move as a review entry +
+    `outcome`. The page sends both at once after each player move; on `?`
+    / `??` it holds the reply and the review mark (it names the better
+    move) and asks why; coach `mode: "why"` = the mistake bundle + the
+    player's words (`modes::why_message`: check_claims first, then the
+    facts); then "Take back" (the move stays as a variation; the next move
+    there becomes the main line) or "Continue". Engine better lines are
+    kept in `S.play.lines` and merged when the game ends (during it they
+    would show moves to come). `body[data-play]` hides the engine panel,
+    eval graph, review and explain buttons. Saved to the library folder
+    "Games played" at the first move, autosaved after.
     Languages: the page's English text is the key into `web/i18n/el.js`
     (missing = English); the static page is captured once at start, dynamic
     text goes through `t()`. Text the code writes is kept as data (review
@@ -549,7 +570,11 @@ fall short (Lichess puzzle themes, CC0, can validate tactic detectors).
    glm 2/4 (runaway reasoning, skipped tool). Not yet: a page button
    ("Why I played it", comes with play mode, step 4).
 4. **Play with the trainer** + **UI layouts** (done: the "coach" layout as
-   default, "classic" in Settings; still to do: the play layout): Stockfish `UCI_LimitStrength`
+   default, "classic" in Settings; play: first version done, see web.rs
+   in Layout — the play view is `body[data-play]`, not a separate layout.
+   Not yet: pausing on a closed drift window; a "development" claim kind
+   (players say "develop my knight", which fits no kind); `why` in `study`
+   and the bench; Elo below 1320 needs Maia, step 6): Stockfish `UCI_LimitStrength`
    / `UCI_Elo` (or `Skill Level`) first; on a ? / ?? or a closed drift
    window the game pauses and the coach asks "why did you play this, what
    are you trying to achieve?"; the answer goes through `check_claims`;

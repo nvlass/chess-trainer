@@ -256,3 +256,25 @@ fn claims_about_a_move_are_checked_one_by_one() {
     );
     assert!(c.claims[1].evidence.contains("makes the trade itself"));
 }
+
+#[test]
+fn plays_a_move_in_a_game_at_full_and_limited_strength() {
+    let Some(path) = locate_engine() else {
+        eprintln!("no UCI engine found; skipping");
+        return;
+    };
+    let mut e = Engine::start(&path).expect("engine starts");
+    // Both castlings are in the history: sent as e1g1, not king-takes-rook.
+    let start = Board::default();
+    let (moves, board) =
+        notation::parse_line(&start, "e4 e5 Nf3 Nc6 Bc4 Bc5 O-O Nf6 d3 O-O").unwrap();
+    let full = e.best_move(&start, &moves, Limit::Depth(12)).unwrap();
+    assert!(notation::legal_moves(&board).contains(&full));
+    e.set_elo(Some(1500)).unwrap();
+    let weak = e.best_move(&start, &moves, Limit::MoveTimeMs(100)).unwrap();
+    assert!(notation::legal_moves(&board).contains(&weak));
+    e.set_elo(None).unwrap();
+    let (moves, board) = notation::parse_line(&start, "e4 e5 Qh5 Nc6 Bc4 Nf6").unwrap();
+    let mv = e.best_move(&start, &moves, Limit::Depth(10)).unwrap();
+    assert_eq!(notation::san(&board, mv), "Qxf7#");
+}

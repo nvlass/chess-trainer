@@ -67,6 +67,17 @@ body[data-layout="coach"] #log { max-height: max(300px, calc(100vh - 330px)); }
   body[data-layout="coach"] #panelMoves { order: 4; }
   body[data-layout="coach"] #log { max-height: 60vh; }
 }
+/* Playing against the trainer: no engine panel or eval graph (no peeking),
+   a bigger board, the coach beside it. */
+body[data-play] #panelEngine, body[data-play] #evalGraph, body[data-play] #btnReview,
+body[data-play] #btnExplain, body[data-play] #btnStretch, body[data-play] #btnExplainAll,
+body[data-play] #btnSummary { display: none !important; }
+body[data-play] main { grid-template-columns: minmax(280px, 720px) minmax(300px, 1fr); }
+#playBar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; padding: 8px;
+  border-radius: 6px; background: var(--accent-soft); }
+#playBar.paused { background: var(--off-soft); }
+#playStatus { flex: 1 1 100%; }
+#playDlg input[type=range] { width: 100%; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
 .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; display: flex; gap: 8px; align-items: center; }
 .panel h2 .grow { flex: 1; }
@@ -194,6 +205,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
   <button id="btnPgn">Load PGN…</button>
   <button id="btnFen">Set FEN…</button>
   <button id="btnNew">New game</button>
+  <button id="btnPlay" title="Play a game against the engine at a strength you choose; after a mistake the coach asks what you were trying to do">Play</button>
   <button id="btnLibrary" title="Your saved games">Library</button>
   <button id="btnSave" title="Save to the library; after that, changes save themselves">Save</button>
   <button id="btnDownload" title="Download the game with your side lines, engine evaluations and coach answers">Download PGN</button>
@@ -263,6 +275,13 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
         <button id="modelCustomOk" hidden>Use</button>
       </div>
       <div class="hint" id="modelNote"></div>
+      <div id="playBar" hidden>
+        <span id="playStatus"></span>
+        <button class="primary" id="btnWhy" hidden title="The coach checks your reasons against the engine">Answer</button>
+        <button id="btnTakeBack" hidden title="Take the move back (it stays as a variation, with the coach's answer) and play again">Take back</button>
+        <button id="btnContinue" hidden title="Keep the move and let the trainer reply">Continue</button>
+        <button id="btnResign">Resign</button>
+      </div>
       <textarea id="question" placeholder="Ask about this position, or describe your plan (“I was thinking Bxf6 and then Rxd7…”)"></textarea>
       <div class="coachbar">
         <button class="primary" id="btnAsk">Ask</button>
@@ -328,6 +347,27 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8p
     <div class="row">
       <button value="cancel">Cancel</button>
       <button class="primary" value="ok" id="askOk">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="playDlg" class="settings">
+  <form method="dialog">
+    <p><b>Play against the trainer</b></p>
+    <label for="playSide">You play</label>
+    <select id="playSide">
+      <option value="white">White</option><option value="black">Black</option><option value="random">Random</option>
+    </select>
+    <label for="playElo">Trainer's strength: <span id="playEloText"></span></label>
+    <input type="range" id="playElo" min="1320" max="3190" step="10" value="1500">
+    <label class="hint"><input type="checkbox" id="playFull"> full strength</label>
+    <p class="hint">Stockfish cannot play below about 1320 Elo.</p>
+    <label><input type="checkbox" id="playPause" checked> Stop after my mistakes (? and ??) and ask why I played them</label>
+    <label><input type="checkbox" id="playHere"> Start from the current position</label>
+    <p class="hint">The game is saved in the library (folder "Games played") with the coach's answers.</p>
+    <div class="row">
+      <button value="cancel">Cancel</button>
+      <button class="primary" value="ok">Start</button>
     </div>
   </form>
 </dialog>
@@ -565,6 +605,7 @@ board.enableMoveInput(event => {
   if (!S.legal) return false
   switch (event.type) {
     case INPUT_EVENT_TYPE.moveInputStarted:
+      if (S.play && !playerTurn()) return false
       return S.legal.moves.some(m => m.from === event.squareFrom)
     case INPUT_EVENT_TYPE.validateMoveInput: {
       const cands = S.legal.moves.filter(m => m.from === event.squareFrom && m.to === event.squareTo)
@@ -590,8 +631,12 @@ function playMove(mv) {
   // An existing continuation is followed; anything else becomes a new line.
   let n = S.cur.children.find(c => c.uci === mv.uci)
   if (!n) { n = mkNode(S.cur, mv); S.cur.children.push(n); markDirty() }
+  // In play every move continues the game: a taken-back move played again
+  // goes back into the main line.
+  if (S.play && n.parent.children[0] !== n) { n.parent.children = [n, ...n.parent.children.filter(c => c !== n)]; markDirty() }
   S.cur = n
   refresh(false)
+  if (S.play) playerMoved(n)
 }
 
 async function refresh(animate = true) {
@@ -614,7 +659,7 @@ async function refresh(animate = true) {
   } catch (e) { $("status").textContent = e.message }
   // Debounced: stepping quickly through a game only analyses where you stop.
   clearTimeout(S.analyseTimer)
-  if (S.noEngine) return
+  if (S.noEngine || S.play) return
   if ($("autoEngine").checked) {
     $("evalText").textContent = t("thinking…")
     S.analyseTimer = setTimeout(() => analyse(seq), 250)
@@ -927,6 +972,7 @@ function setGame(g) {
   S.cur = S.root
   S.lib = null; S.dirty = false; clearTimeout(S.saveTimer); libStatus()
   S.review?.abort(); S.reviewDone = false; $("reviewStatus").textContent = ""
+  endPlay()
   $("gameTitle").textContent = S.game.title; $("gameTitle").title = S.game.title
   refresh()
 }
@@ -1208,7 +1254,7 @@ function alertMsg(text) {
 }
 function setBusy(b) {
   S.busy = b
-  for (const id of ["btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnPlans", "btnExplain", "btnStretch", "btnSummary", "btnForget", "modelSel"]) $(id).disabled = b
+  for (const id of ["btnWhy", "btnAsk", "btnPlan", "btnExploreW", "btnExploreB", "btnPlans", "btnExplain", "btnStretch", "btnSummary", "btnForget", "modelSel"]) $(id).disabled = b
 }
 
 // `opts` (Explain all): `at` = the marked move, or `stretch` = {from, to, node};
@@ -1216,14 +1262,15 @@ function setBusy(b) {
 async function coach(mode, side, opts = {}) {
   const auto = !!(opts.at || opts.stretch || opts.summary)
   const text = auto ? "" : $("question").value.trim()
-  if ((mode === "ask" || mode === "plan") && !text) { $("question").focus(); return }
-  const target = opts.at || S.cur
+  if ((mode === "ask" || mode === "plan" || mode === "why") && !text) { $("question").focus(); return }
+  const target = opts.at || opts.node || S.cur
   const st = mode === "drift" ? opts.stretch || currentStretch() : null
   const main = mainLine()
   const label = {ask: t("Ask"), plan: t("Check my plan"),
                  explore: t(side === "white" ? "What's good for White?" : "What's good for Black?"),
                  plans: t(side === "white" ? "Plans for White" : "Plans for Black"),
                  mistake: mode === "mistake" ? t("Explain {move}", {move: moveName(target)}) : "",
+                 why: mode === "why" ? t("Why {move}?", {move: moveName(target)}) : "",
                  drift: st ? t("Explain {from} – {to}", {from: plainMoveName(main[st.from]), to: plainMoveName(main[st.to])}) : "",
                  summary: t("Key moments")}[mode]
   const u = document.createElement("div"); u.className = "msg user"
@@ -1306,6 +1353,164 @@ async function coach(mode, side, opts = {}) {
   return ok
 }
 
+// --- play against the trainer ----------------------------------------------------
+// S.play = {side, elo (null = full strength), pause, thinking, pending, over,
+// head = the node where the game stands, lines = the engine's better lines,
+// added as variations when the game ends (during it they would show the
+// player moves to come)}.
+// After each of the player's moves the engine judges it (/api/play/judge)
+// while the trainer looks for its reply (/api/play/reply, a second engine
+// with a strength limit). On ? or ?? the reply is held: the coach asks why,
+// and the player takes the move back or continues.
+function playerTurn() {
+  const p = S.play
+  return p && !p.over && !p.thinking && !p.pending && S.cur === p.head && S.legal?.side_to_move === p.side
+}
+function playStatus(text, paused) {
+  $("playStatus").textContent = text
+  $("playBar").classList.toggle("paused", !!paused)
+  const pend = !!S.play?.pending && !S.play.over
+  $("btnWhy").hidden = !pend; $("btnTakeBack").hidden = !pend; $("btnContinue").hidden = !pend
+  $("btnResign").hidden = !S.play || S.play.over
+}
+function endPlay() {
+  S.play = null; delete document.body.dataset.play
+  $("playBar").hidden = true; $("question").placeholder = t($("question").dataset.ph || $("question").placeholder)
+}
+const today = () => new Date().toISOString().slice(0, 10).replace(/-/g, ".")
+function startPlay(o) {
+  const fen = $("playHere").checked ? currentFen() : START
+  const side = o.side === "random" ? (Math.random() < 0.5 ? "white" : "black") : o.side
+  const trainer = o.elo ? t("Trainer ({elo})", {elo: o.elo}) : t("Trainer (full strength)")
+  $("gameSel").hidden = true
+  setGame({title: "", start_fen: fen, plies: [],
+           headers: [["Event", t("Training game")], ["Date", today()],
+                     ["White", side === "white" ? t("You") : trainer], ["Black", side === "black" ? t("You") : trainer]]})
+  S.game.title = `${S.game.headers[2][1]} – ${S.game.headers[3][1]}`
+  $("gameTitle").textContent = S.game.title
+  S.play = {side, elo: o.elo, pause: o.pause, thinking: false, pending: null, over: false, head: S.root, lines: []}
+  document.body.dataset.play = "on"
+  $("playBar").hidden = false
+  $("question").dataset.ph = $("question").dataset.ph || $("question").placeholder
+  bottom = side; board.setOrientation(side === "white" ? COLOR.white : COLOR.black); labelPlans()
+  const toMove = fen.split(" ")[1] === "w" ? "white" : "black"
+  if (toMove !== side) trainerMove(S.root)
+  else playStatus(t("Your move."))
+}
+async function playerMoved(n) {
+  const p = S.play
+  p.head = n; p.thinking = true; playStatus(t("The trainer is thinking…"))
+  if (!S.lib) saveToLibrary(defaultName(), t("Games played"))
+  const body = {start_fen: S.game.start_fen, moves: pathUci(n).moves, elo: p.elo}
+  const [j, r] = await Promise.allSettled([api("/api/play/judge", body), api("/api/play/reply", body)])
+  if (S.play !== p) return
+  p.thinking = false
+  if (j.status === "fulfilled" && j.value.verdict) {
+    const d = j.value
+    // The review mark names the better move: shown only once the player has
+    // said why (or skipped), so the answer is their own.
+    n.eval_white = d.eval_white
+    if (d.nag) n.nags = [...n.nags.filter(g => !NAG[g]), d.nag]
+    markDirty(); renderMoves()
+    if (p.pause && (d.nag === 2 || d.nag === 4) && !d.outcome) {
+      p.pending = {node: n, reply: r, line: d.line, review: d.review}
+      const kind = d.nag === 4 ? t("a blunder") : t("a mistake")
+      playStatus(t("{move} was {kind}. Why did you play it? What were you trying to achieve? Answer below, or take it back, or continue.",
+                   {move: moveName(n), kind}), true)
+      $("question").placeholder = t("What were you trying to do with this move?")
+      $("question").focus()
+      return
+    }
+    n.review = d.review
+    if (d.line?.length) p.lines.push([n.parent, d.line])
+  }
+  applyReply(n, r)
+}
+function applyReply(n, r) {
+  if (r.status === "rejected") { playStatus(t(r.reason.message)); return }
+  const v = r.value
+  if (v.uci) {
+    // The reply may already be there (the engine's better line, merged earlier).
+    const m = n.children.find(c => c.uci === v.uci) || mkNode(n, v)
+    n.children = [m, ...n.children.filter(c => c !== m)]
+    S.play.head = m; markDirty()
+    if (S.cur === n) { S.cur = m; refresh(false) } else renderMoves()
+  }
+  if (v.outcome) gameOver(v.outcome)
+  else playStatus(t("Your move."))
+}
+async function trainerMove(n) {
+  const p = S.play
+  p.thinking = true; playStatus(t("The trainer is thinking…"))
+  const body = {start_fen: S.game.start_fen, moves: pathUci(n).moves, elo: p.elo}
+  const [r] = await Promise.allSettled([api("/api/play/reply", body)])
+  if (S.play !== p) return
+  p.thinking = false
+  applyReply(n, r)
+}
+function gameOver(o, resigned) {
+  const p = S.play
+  p.over = true; p.pending = null
+  for (const [at, line] of p.lines) mergeLine(at, line)
+  S.game.result = o.result; markDirty()
+  const mine = o.winner === p.side
+  const why = {checkmate: t("checkmate"), stalemate: t("stalemate"), fifty_moves: t("fifty-move rule"),
+               repetition: t("threefold repetition"), insufficient_material: t("insufficient material")}[o.reason] || ""
+  const res = resigned ? t("You resigned.") : !o.winner ? t("Draw ({why}).", {why}) : mine ? t("You won ({why})!", {why}) : t("You lost ({why}).", {why})
+  // The engine panel and the review come back; the bar keeps the result.
+  S.play = null; delete document.body.dataset.play
+  playStatus(`${res} ${t("Review game shows all your mistakes; the coach can explain them.")}`)
+  refresh(false)
+}
+$("btnPlay").onclick = () => {
+  try { const o = JSON.parse(localStorage.getItem("play") || "{}")
+        if (o.side) $("playSide").value = o.side
+        if (o.elo) $("playElo").value = o.elo
+        $("playFull").checked = o.elo === null
+        if (o.pause === false) $("playPause").checked = false } catch {}
+  $("playHere").checked = false
+  $("playElo").oninput(); $("playDlg").showModal()
+}
+$("playElo").oninput = () => { $("playEloText").textContent = $("playFull").checked ? t("full strength") : $("playElo").value; $("playElo").disabled = $("playFull").checked }
+$("playFull").onchange = () => $("playElo").oninput()
+$("playDlg").addEventListener("close", () => {
+  if ($("playDlg").returnValue !== "ok") return
+  if (S.noEngine) { alertMsg(t("no chess engine yet: download Stockfish from the engine panel")); return }
+  const o = {side: $("playSide").value, elo: $("playFull").checked ? null : +$("playElo").value, pause: $("playPause").checked}
+  try { localStorage.setItem("play", JSON.stringify(o)) } catch {}
+  startPlay(o)
+})
+function resolvePause(takeBack) {
+  const p = S.play, pend = p?.pending
+  if (!pend) return
+  p.pending = null
+  $("question").placeholder = t($("question").dataset.ph)
+  const n = pend.node
+  n.review = pend.review
+  if (pend.line?.length) p.lines.push([n.parent, pend.line])
+  if (takeBack) {
+    // The move stays, with its mark and the coach's answer, until the
+    // player's next move here takes its place (playMove).
+    const par = n.parent
+    par.children = [n, ...par.children.filter(c => c !== n)]
+    p.head = par; S.cur = par; markDirty(); refresh(false)
+    playStatus(t("Your move."))
+  } else applyReply(n, pend.reply)
+}
+$("btnTakeBack").onclick = () => resolvePause(true)
+$("btnContinue").onclick = () => resolvePause(false)
+$("btnWhy").onclick = async () => {
+  const pend = S.play?.pending
+  if (!pend) return
+  await coach("why", null, {node: pend.node})
+  if (S.play?.pending) playStatus(t("Take it back and play again, or continue."), true)
+}
+$("btnResign").onclick = () => {
+  if (!S.play || S.play.over) return
+  const winner = S.play.side === "white" ? "black" : "white"
+  gameOver({reason: "resign", winner, result: winner === "white" ? "1-0" : "0-1"}, true)
+}
+
 // --- explain all -------------------------------------------------------------
 // Every ? and ?? of the main line and every stretch without an explanation yet
 // (a saved one comes back as a comment "Coach (…), mistake: …"), in game order.
@@ -1314,7 +1519,7 @@ function explained(n, mode) {
 }
 function explainItems() {
   const main = mainLine(), out = []
-  main.forEach((n, i) => { if ((n.nags.includes(2) || n.nags.includes(4)) && !explained(n, "mistake")) out.push({i, mode: "mistake", at: n}) })
+  main.forEach((n, i) => { if ((n.nags.includes(2) || n.nags.includes(4)) && !explained(n, "mistake") && !explained(n, "why")) out.push({i, mode: "mistake", at: n}) })
   for (const st of stretches(main)) if (!explained(st.node, "drift")) out.push({i: st.from, mode: "drift", stretch: st})
   return out.sort((a, b) => a.i - b.i)
 }
@@ -1354,10 +1559,12 @@ $("btnExplainAll").onclick = explainAll
 // --- key moments -------------------------------------------------------------
 // The explanations saved on the main line, in game order: a note from this
 // session, or one loaded back as a comment "Coach (…), mistake: "…": text".
-const SAVED_NOTE = /Coach(?: \(([^)]*)\))?, (mistake|drift): "[^"]*": ([\s\S]*?)(?=\s*Coach(?: \([^)]*\))?, |$)/g
+const SAVED_NOTE = /Coach(?: \(([^)]*)\))?, (mistake|why|drift): "[^"]*": ([\s\S]*?)(?=\s*Coach(?: \([^)]*\))?, |$)/g
 function savedExplanations(n) {
-  const out = n.notes.filter(x => x.mode === "mistake" || x.mode === "drift").map(x => ({kind: x.mode, text: x.answer}))
-  for (const m of (n.comment || "").matchAll(SAVED_NOTE)) out.push({kind: m[2], text: m[3].trim()})
+  // "why" (play: the player's reasons checked) explains the mistake too.
+  const kind = k => k === "why" ? "mistake" : k
+  const out = n.notes.filter(x => ["mistake", "why", "drift"].includes(x.mode)).map(x => ({kind: kind(x.mode), text: x.answer}))
+  for (const m of (n.comment || "").matchAll(SAVED_NOTE)) out.push({kind: kind(m[2]), text: m[3].trim()})
   return out
 }
 function summaryItems() {
@@ -1547,7 +1754,7 @@ function moveLabel() {
   const fen = currentFen(); const {n, white} = moveNo(fen)
   return t("move {n}, {side} to move", {n, side: sideName(white ? "white" : "black")})
 }
-const short = a => { try { const o = JSON.parse(a); return Object.values(o).filter(v => v !== null && v !== "").join(" · ") } catch { return a } }
+const short = a => { try { const o = JSON.parse(a); return Object.values(o).filter(v => v !== null && v !== "").map(v => typeof v === "object" ? JSON.stringify(v) : v).join(" · ") } catch { return a } }
 const pretty = s => { try { return JSON.stringify(JSON.parse(s), null, 1) } catch { return s } }
 
 async function readSse(res, on) {

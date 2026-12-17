@@ -277,6 +277,43 @@ pub fn mistake_message(context: &str, b: &MistakeBundle, user_text: &str) -> Str
     m
 }
 
+/// "Why did you play this?" (play mode, after a `?` or `??`): the player's
+/// reasons are checked claim by claim (`check_claims`), then set against
+/// the classifier's facts about the move.
+pub fn why_instructions(b: &MistakeBundle) -> String {
+    let m = &b.mistake;
+    let (played, mover) = (&m.played, side_of(m.mover));
+    format!(
+        "Mode: WHY DID YOU PLAY IT: the player ({mover}) played {played}, judged a {verdict} by \
+         the engine. The coach asked what they were trying to achieve; their answer is below.\n\
+         1. Call check_claims (omit `move`: it is {played}) with the ideas the player stated, one \
+         claim per idea; add none they did not state. If no idea fits a claim kind, skip the call \
+         and say their idea cannot be checked.\n\
+         2. What was right in their thinking (claims true or partly), then what was not (false), \
+         from the evidence only.\n\
+         3. Why {played} was still a {verdict}: from `kinds`, `facts` and played_line_in_words in \
+         the analysis below.\n\
+         4. What was better ({best}) and why, from best_line / best_line_in_words.\n\
+         `changes` lists what the move changed in pins and loose pieces, judged for {mover}: only \
+         a \"worse\" change can be part of the problem.\n\
+         The opponent has not replied yet: describe the lines as what would follow, not as \
+         what happened. Speak to the player as \"you\". Never state a move, capture, threat or evaluation that \
+         is not in this analysis or a tool result. Be brief and plain: at most about 200 words.",
+        verdict = format!("{:?}", m.verdict).to_lowercase(),
+        best = m.best,
+    )
+}
+
+/// The user turn for "why did you play this?".
+pub fn why_message(context: &str, b: &MistakeBundle, user_text: &str) -> String {
+    let json = serde_json::to_string(b).unwrap_or_default();
+    format!(
+        "{context}\n{}\n\nPre-computed analysis (from the engine and code, trust it):\n{json}\n\n\
+         The player's answer: {user_text}\n",
+        why_instructions(b)
+    )
+}
+
 /// Tokens of one explanation (a marked move or a stretch) in a fresh
 /// conversation, for "Explain all"'s estimate: a little above the largest
 /// bench averages (glm-5p3-flash stretches: 3.5k prompt + 1.8k completion;

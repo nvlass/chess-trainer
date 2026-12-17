@@ -269,7 +269,9 @@ struct ClaimsArgs {
     mv: Option<String>,
     #[serde(default)]
     after_moves: Option<String>,
-    claims: Vec<trainer_core::claims::Claim>,
+    /// Read one by one, so a malformed claim comes back `unclear` instead
+    /// of failing the call (a model then retried the same call five times).
+    claims: Vec<Value>,
 }
 
 #[derive(Deserialize)]
@@ -480,11 +482,27 @@ pub fn run_with(
                     (b.clone(), mv)
                 }
             };
-            to_value(
-                &analyzer
-                    .check_claims(&before, mv, &a.claims)
-                    .map_err(|e| e.to_string())?,
-            )
+            let mut claims = Vec::new();
+            let mut unreadable = Vec::new();
+            for raw in a.claims {
+                match serde_json::from_value::<trainer_core::claims::Claim>(raw.clone()) {
+                    Ok(c) => claims.push(c),
+                    Err(e) => unreadable.push(trainer_core::claims::ClaimResult {
+                        claim: raw.to_string(),
+                        kind: "unreadable",
+                        verdict: trainer_core::claims::Truth::Unclear,
+                        evidence: format!(
+                            "This claim could not be read ({e}), so it was not checked; do not \
+                             retry it. Say the idea cannot be checked."
+                        ),
+                    }),
+                }
+            }
+            let mut check = analyzer
+                .check_claims(&before, mv, &claims)
+                .map_err(|e| e.to_string())?;
+            check.claims.extend(unreadable);
+            to_value(&check)
         }),
         "engine_lines" => args::<LinesArgs>(raw).and_then(|a| {
             let b = reach(board, &a.after_moves)?;

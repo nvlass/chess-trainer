@@ -12,6 +12,7 @@ pub mod claims;
 pub mod drift;
 pub mod engine;
 pub mod features;
+pub mod game;
 pub mod mistakes;
 pub mod notation;
 pub mod pgn;

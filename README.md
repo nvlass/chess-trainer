@@ -217,6 +217,19 @@ which one decided the game. It adds nothing new (no tools, no new moves),
 so it is only as good as the saved explanations; it is saved at the start
 of the game.
 
+**Play** (in the header) starts a game against the engine: your colour,
+its strength (about 1320–3190 Elo, Stockfish's `UCI_Elo`; it cannot play
+weaker), from the start or from the position on the board. The engine
+panel and the eval graph are hidden while you play. After each of your
+moves the engine judges it; on a `?` or `??` the game stops and the coach
+asks why you played it. Answer in your own words: each idea you name
+("attack b7", "stop ...Nb4", "trade my bad bishop") is checked against the
+engine, and the coach tells you what held, what did not, and what was
+better. Then take the move back (it stays as a variation, with the answer)
+or continue. The game is saved in the library under "Games played"; when
+it ends, the engine's better lines are added as variations, and *Review
+game* marks the rest.
+
 **Library.** *Save* keeps the game in your library — a folder of PGN files
 in your user data folder (macOS: `~/Library/Application
 Support/chess-trainer/library/`; sub-folders are folders in the library,
@@ -354,8 +367,9 @@ Next (0.3.0):
       wanted ("attack f7", "stop ...Nb4", "trade my bad bishop", "then
       Rd1") is checked claim by claim: true, partly or false, with the
       reason ("...Bb4 is a blunder after a3, but it was never a threat")
-- [ ] Play against the trainer at a chosen strength; after a mistake the
-      coach asks what you were trying to do and judges the answer
+- [x] Play against the trainer at a chosen strength; after a mistake the
+      coach asks what you were trying to do and judges the answer (first
+      version: stops on `?` and `??`, not yet on slow drift)
 - [x] Coach beside the board as the default layout, the old one in
       Settings
 - [ ] A layout for playing

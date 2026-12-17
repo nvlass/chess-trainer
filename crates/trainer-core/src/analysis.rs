@@ -187,6 +187,10 @@ impl Analyzer {
         &self.engine.name
     }
 
+    pub fn engine_path(&self) -> &std::path::Path {
+        &self.engine.path
+    }
+
     /// Engine lines for a position (cached by FEN, limit and MultiPV).
     pub fn analyse(&mut self, board: &Board, multipv: usize) -> Result<Analysis, AnalysisError> {
         let key = (board.to_string(), self.limit, multipv);
